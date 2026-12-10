@@ -16,7 +16,7 @@ try { S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('rcd-settings')
 const saveS = () => { try { localStorage.setItem('rcd-settings', JSON.stringify(S)); } catch (e) {} };
 // Thème : sombre (par défaut), clair, ou comme le téléphone
 function applyTheme() {
-  const t = S.theme === 'clair' || (S.theme === 'auto' && matchMedia('(prefers-color-scheme: light)').matches) ? 'clair' : 'sombre';
+  const t = S.theme === 'sombre' || (S.theme === 'auto' && !matchMedia('(prefers-color-scheme: light)').matches) ? 'sombre' : 'clair'; // clair par défaut
   document.documentElement.dataset.theme = t;
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'clair' ? '#ffffff' : '#0b1630';
 }
@@ -1288,7 +1288,7 @@ async function prepRouteOffline() {
 $('#bSettings').onclick = settingsPanel;
 function settingsPanel() {
   openSheet('<h2>Réglages' + X + '</h2>' +
-    '<label>Apparence</label><div class="chips2" id="sTheme">' + [['sombre', 'Sombre'], ['clair', 'Clair'], ['auto', 'Comme le téléphone']].map(([k, l]) => '<button data-th="' + k + '"' + ((S.theme || 'sombre') === k ? ' class="sel"' : '') + '>' + l + '</button>').join('') + '</div>' +
+    '<label>Apparence</label><div class="chips2" id="sTheme">' + [['sombre', 'Sombre'], ['clair', 'Clair'], ['auto', 'Comme le téléphone']].map(([k, l]) => '<button data-th="' + k + '"' + ((S.theme || 'clair') === k ? ' class="sel"' : '') + '>' + l + '</button>').join('') + '</div>' +
     '<button class="pri" id="sDeps" style="width:100%;margin-bottom:6px">Mes départements (cartes des chemins)</button>' +
     '<div class="toggle"><span>Guidage vocal</span><input type="checkbox" id="sV"' + (S.voice ? ' checked' : '') + '></div>' +
     '<div class="toggle"><span>Chemins colorés aussi dans les villes</span><input type="checkbox" id="sU"' + (S.showUrban ? ' checked' : '') + '></div>' +
