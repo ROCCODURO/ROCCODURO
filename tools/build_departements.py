@@ -61,20 +61,38 @@ def download(url, dest):
 
 
 class Collector(osmium.SimpleHandler):
-    def __init__(self, bounds, ways, barriers):
+    def __init__(self, bounds, ways, barriers, pois):
         super().__init__()
         self.s, self.w, self.n, self.e = bounds
-        self.ways, self.barriers = ways, barriers
+        self.ways, self.barriers, self.pois = ways, barriers, pois
+
+    def poi(self, key, tags, lat, lon):
+        am = tags.get('amenity')
+        if am not in ('fuel', 'police') or key in self.pois or not self.inside(lat, lon):
+            return
+        name = tags.get('name') or tags.get('brand') or tags.get('operator') or ''
+        if am == 'fuel':
+            kind = 'f'
+        else:
+            txt = (tags.get('police', '') + ' ' + name + ' ' + tags.get('operator', '')).lower()
+            kind = 'g' if 'gendarmerie' in txt else 'p'
+        self.pois[key] = (round(lat, 6), round(lon, 6), kind, name[:60])
 
     def inside(self, lat, lon):
         return self.s <= lat <= self.n and self.w <= lon <= self.e
 
     def node(self, n):
+        if 'amenity' in n.tags and n.location.valid():
+            self.poi(('n', n.id), n.tags, n.location.lat, n.location.lon)
         if 'barrier' in n.tags and n.location.valid() and self.inside(n.location.lat, n.location.lon) and n.id not in self.barriers:
             self.barriers[n.id] = (round(n.location.lat, 6), round(n.location.lon, 6),
                                    {t.k: t.v for t in n.tags if KEEP.match(t.k)})
 
     def way(self, w):
+        if 'amenity' in w.tags and len(w.nodes) and w.nodes[0].location.valid():
+            la = sum(nr.location.lat for nr in w.nodes if nr.location.valid()) / len(w.nodes)
+            lo = sum(nr.location.lon for nr in w.nodes if nr.location.valid()) / len(w.nodes)
+            self.poi(('w', w.id), w.tags, la, lo)
         hw = w.tags.get('highway')
         if hw not in HW or w.id in self.ways:
             return
@@ -141,10 +159,10 @@ def main():
     pbfs = a.pbf or [download(GEOFABRIK.format(r), os.path.join(a.cache, r + '.osm.pbf')) for r in regions]
     print('Régions :', ', '.join(regions) if not a.pbf else 'fichiers locaux', flush=True)
 
-    ways, barriers = {}, {}
+    ways, barriers, pois = {}, {}, {}
     for p in pbfs:
         t0 = time.time()
-        Collector(bounds, ways, barriers).apply_file(p, locations=True, idx='flex_mem')
+        Collector(bounds, ways, barriers, pois).apply_file(p, locations=True, idx='flex_mem')
         print(f'  {os.path.basename(p)} : {len(ways)} voies, {len(barriers)} barrières ({time.time() - t0:.0f} s)', flush=True)
 
     # index des voies par case
@@ -153,6 +171,12 @@ def main():
         for k in {cell_key(la, lo) for la, lo in coords}:
             if k in all_cells:
                 by_cell.setdefault(k, []).append(wid)
+    poi_cell = {}
+    for (la, lo, kind, name) in pois.values():
+        k = cell_key(la, lo)
+        if k in all_cells:
+            poi_cell.setdefault(k, []).append([la, lo, kind, name])
+    print(f'Points d\'intérêt : {sum(len(v) for v in poi_cell.values())}', flush=True)
     bar_cell = {}
     for nid, (la, lo, tags) in barriers.items():
         k = cell_key(la, lo)
@@ -167,7 +191,8 @@ def main():
     for k in sorted(all_cells):
         data = {'v': 2, 'k': k, 'date': today,
                 'w': [[w, ways[w][0], ways[w][1], encode_coords(ways[w][2])] for w in by_cell.get(k, [])],
-                'b': [[n, *barriers[n][:2], barriers[n][2]] for n in bar_cell.get(k, [])]}
+                'b': [[n, *barriers[n][:2], barriers[n][2]] for n in bar_cell.get(k, [])],
+                'p': poi_cell.get(k, [])}
         raw = json.dumps(data, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
         open(os.path.join(cdir, k + '.json'), 'wb').write(raw)
         sizes[k] = (len(raw), len(gzip.compress(raw, 6)), len(data['w']))

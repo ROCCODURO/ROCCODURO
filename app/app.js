@@ -52,10 +52,17 @@ async function idb(store, mode, fn, retry) {
 }
 
 // ---------- Carte ----------
-const IGN = (layer, fmt) => 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=' + layer + '&STYLE=normal&TILEMATRIXSET=PM&FORMAT=' + fmt + '&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
+const IGN = (layer, fmt, tms) => 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=' + layer + '&STYLE=normal&TILEMATRIXSET=' + (tms || 'PM') + '&FORMAT=' + fmt + '&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const RETINA = (window.devicePixelRatio || 1) > 1.5;
+// Surcouche « hybride » sur la vue satellite : noms des lieux et grands axes (IGN)
+const HYB = {
+  noms: { n: 'Noms des villes et lieux', url: IGN('GEOGRAPHICALNAMES.NAMES', 'image/png', 'PM_6_18') },
+  routes: { n: 'Routes et grands axes', url: IGN('TRANSPORTNETWORKS.ROADS', 'image/png', 'PM_6_18') }
+};
 const BASES = {
   ign: { n: 'IGN Plan', url: IGN('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), o: { maxNativeZoom: 18, attribution: '© IGN' } },
-  photo: { n: 'Satellite (photo aérienne IGN)', url: IGN('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), o: { maxNativeZoom: 19, attribution: '© IGN' } },
+  photo: { n: 'Satellite (photo aérienne IGN 20 cm)', url: IGN('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), sharp: true, o: { maxNativeZoom: 19, attribution: '© IGN' } },
   topo: { n: 'OpenTopoMap (relief)', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', o: { maxNativeZoom: 17, subdomains: 'abc', attribution: '© OpenTopoMap, © OSM' } },
   osm: { n: 'OpenStreetMap', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', o: { maxNativeZoom: 19, attribution: '© OpenStreetMap' } }
 };
@@ -72,10 +79,22 @@ function setBase(k) {
   if (!BASES[k]) k = 'ign';
   if (baseLayer) map.removeLayer(baseLayer);
   const b = BASES[k];
-  baseLayer = L.tileLayer(b.url, Object.assign({ maxZoom: 19, crossOrigin: true }, b.o)).addTo(map);
+  // sur écran Retina on charge les images du niveau de zoom suivant : image bien plus nette
+  const o = Object.assign({ maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK }, b.o);
+  if (RETINA && b.sharp) { o.zoomOffset = 1; o.tileSize = 128; o.maxNativeZoom = Math.max(0, (o.maxNativeZoom || 19) - 1); o.minZoom = 1; }
+  baseLayer = L.tileLayer(b.url, o).addTo(map);
   baseLayer.bringToBack();
   S.base = k; saveS();
+  drawHybrid();
   const sb = document.getElementById('bSat'); if (sb) sb.classList.toggle('on', k === 'photo');
+}
+const hybLayers = {};
+function drawHybrid() {
+  for (const k in HYB) {
+    const on = S.base === 'photo' && (S.hyb || { noms: true, routes: true })[k] !== false;
+    if (on && !hybLayers[k]) hybLayers[k] = L.tileLayer(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK, attribution: '© IGN', zIndex: 5 }).addTo(map);
+    if (!on && hybLayers[k]) { map.removeLayer(hybLayers[k]); delete hybLayers[k]; }
+  }
 }
 setBase(S.base);
 const overLayers = {};
@@ -158,13 +177,14 @@ function ingest(k, data) {
     ids.push(x.i);
   }
   for (const b of data.b) barriers.set(b.i, { lat: b.la, lon: b.lo, tags: b.t });
-  cells.set(k, { ids, bids: data.b.map(b => b.i), t: data.t });
+  cells.set(k, { ids, bids: data.b.map(b => b.i), t: data.t, p: data.p || [] });
 }
 async function loadCell(k, forceNet) {
   if (cells.has(k) && !forceNet) return true;
-  if (pending.has(k)) return pending.get(k);
+  const isDep = depCellSet().has(k), pk = (isDep ? 'd:' : '') + k; // un département installé passe avant un chargement OSM en cours
+  if (pending.has(pk)) return pending.get(pk);
   const p = (async () => {
-    if (depCellSet().has(k)) return loadDepCell(k);
+    if (isDep) return loadDepCell(k);
     if (!forceNet) {
       const c = await idb('cells', 'readonly', st => st.get(k));
       if (c && ((c.w && c.w.length) || c.src === 'dep')) { ingest(k, c); return true; } // une case vide venant d'Overpass est ignorée et rechargée
@@ -174,8 +194,8 @@ async function loadCell(k, forceNet) {
     await idb('cells', 'readwrite', st => st.put(data, k));
     ingest(k, data);
     return true;
-  })().catch(e => { console.warn(k, e); lastLoadError = e.message; return false; }).finally(() => pending.delete(k));
-  pending.set(k, p);
+  })().catch(e => { console.warn(k, e); lastLoadError = e.message; return false; }).finally(() => pending.delete(pk));
+  pending.set(pk, p);
   return p;
 }
 async function ensureCells(keys, onProg, stopRef) {
@@ -310,7 +330,31 @@ function restyle() {
 function drawCells(keys) {
   for (const k of keys) { const c = cells.get(k); if (!c) continue; for (const id of c.ids) drawWay(ways.get(id)); }
   if (map.getZoom() >= 14) for (const k of keys) { const c = cells.get(k); if (!c) continue; for (const id of c.bids) drawBarrier(id); }
+  drawPois(keys);
 }
+// ---------- Stations-service et gendarmeries ----------
+const poiLayers = { f: L.layerGroup(), g: L.layerGroup() };
+const drawnP = new Set();
+const POI = {
+  f: { n: 'Station-service', c: '#0060de', svg: '<path d="M6 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M5 20h11M8 8h5M15 10h2a1 1 0 0 1 1 1v5a1 1 0 0 0 2 0V9l-2-3"/>' },
+  g: { n: 'Gendarmerie / police', c: '#1b2b5c', svg: '<path d="M12 3 5 6v5c0 4.5 3 7.7 7 9 4-1.3 7-4.5 7-9V6z"/><path d="M14.5 10.5A2.5 2.5 0 1 0 14.5 14h-2"/>' }
+};
+function poiOn(t) { return t === 'f' ? !!S.poiFuel : !!S.poiPolice; }
+function drawPois(keys) {
+  for (const t of ['f', 'g']) { if (poiOn(t) && map.getZoom() >= 11) poiLayers[t].addTo(map); else map.removeLayer(poiLayers[t]); }
+  for (const k of keys) {
+    const c = cells.get(k); if (!c || !c.p) continue;
+    for (const [la, lo, kind, name] of c.p) {
+      const t = kind === 'f' ? 'f' : 'g', key = la + ',' + lo;
+      if (drawnP.has(key)) continue; drawnP.add(key);
+      const P = POI[t];
+      L.marker([la, lo], { keyboard: false, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: '<div style="width:30px;height:30px;border-radius:50%;background:' + P.c + ';border:2px solid #fff;display:grid;place-items:center;box-shadow:0 1px 4px #0008"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + P.svg + '</svg></div>' }) })
+        .on('click', ev => { L.DomEvent.stop(ev); openSheet('<h2>' + esc(name || P.n) + X + '</h2><p class="small">' + esc(P.n) + (kind === 'p' ? ' (police)' : '') + ' · donnée OpenStreetMap</p><button class="pri" id="poiGo" style="width:100%">Aller ici</button>'); $('#poiGo').onclick = () => { setPoint(R.pts.length - 1, { lat: la, lon: lo, label: name || P.n }); routePanel(); }; })
+        .addTo(poiLayers[t]);
+    }
+  }
+}
+function visibleKeys() { const b = map.getBounds(); return keysFor(b.getSouth(), b.getWest(), b.getNorth(), b.getEast()); }
 const drawnB = new Set();
 function drawBarrier(id) {
   if (drawnB.has(id)) return; const b = barriers.get(id); if (!b) return;
@@ -324,7 +368,7 @@ let viewT;
 async function refreshView() {
   const z = map.getZoom();
   $('#zoomhint').style.display = z < MINZ ? 'block' : 'none';
-  if (z < MINZ) { map.removeLayer(chemins); map.removeLayer(barrierLayer); return; }
+  if (z < MINZ) { map.removeLayer(chemins); map.removeLayer(barrierLayer); drawPois([]); return; }
   if (!map.hasLayer(chemins)) chemins.addTo(map);
   if (z >= 14) { if (!map.hasLayer(barrierLayer)) barrierLayer.addTo(map); } else map.removeLayer(barrierLayer);
   const b = map.getBounds();
@@ -473,8 +517,8 @@ function routePanel() {
     const r = R.res, L0 = r.length || 1, sh = r.share;
     const offPct = Math.round((sh.vert + sh.orange) / L0 * 100);
     res = '<hr><div class="stat"><div><strong>' + fmtD(r.length) + '</strong>distance</div><div><strong>' + offPct + ' %</strong>de chemins</div><div><strong>' + Math.round(r.length / 1000 / 25 * 60) + ' min</strong>≈ à 25 km/h</div></div>' +
-      '<div class="mix"><span style="width:' + sh.vert / L0 * 100 + '%;background:#1f9d49"></span><span style="width:' + sh.orange / L0 * 100 + '%;background:#f08c00"></span><span style="width:' + sh.route / L0 * 100 + '%;background:#7d858c"></span></div>' +
-      '<div class="small">vert : chemins probablement autorisés · orange : incertains · gris : routes</div>' +
+      '<div class="mix"><span style="width:' + sh.vert / L0 * 100 + '%;background:#1f9d49"></span><span style="width:' + sh.orange / L0 * 100 + '%;background:#f08c00"></span><span style="width:' + sh.route / L0 * 100 + '%;background:#0060de"></span><span style="width:' + sh.rouge / L0 * 100 + '%;background:#d6332a"></span></div>' +
+      '<div class="small">Le tracé suit ces couleurs : bleu = route, vert = chemin probablement autorisé, orange = incertain, rouge = probablement interdit</div>' +
       routeNote(r) +
       '<button class="pri" id="rNav" style="width:100%;margin-top:12px;min-height:56px;font-size:19px">Démarrer le guidage</button>' +
       '<div class="row" style="margin-top:8px"><button id="rSave">' + (R.savedId ? 'Enregistré ✓' : 'Enregistrer') + '</button><button id="rGpx">GPX</button><button id="rOff">Hors ligne</button></div>';
@@ -559,21 +603,23 @@ async function computeRoute() {
   } catch (e) { hideToast(); R.res = { error: e.message }; }
   if (!NAV.on) routePanel();
 }
+// Le tracé prend la couleur de ce qu'il emprunte : bleu = route, vert / orange / rouge = chemin selon son statut
+const SEGCOL = { R: '#0060de', v: '#1f9d49', o: '#f08c00', r: '#d6332a' };
 function drawRoute() {
   routeLayer.clearLayers();
   const r = R.res; if (!r || r.error) return;
-  L.polyline(r.coords, { color: '#fff', weight: 11, opacity: 0.95, interactive: false }).addTo(routeLayer);
-  L.polyline(r.coords, { color: '#1546d1', weight: 6, opacity: 1, interactive: false }).addTo(routeLayer);
+  L.polyline(r.coords, { color: '#0b1630', weight: 15, opacity: 0.85, interactive: false }).addTo(routeLayer);
+  L.polyline(r.coords, { color: '#fff', weight: 12, opacity: 1, interactive: false }).addTo(routeLayer);
   const seg = r.seg || '';
-  for (const [ch, col] of [['o', '#f08c00'], ['r', '#d6332a']]) {
-    let cur = null;
-    for (let j = 1; j < r.coords.length; j++) {
-      if (seg[j] === ch) { if (!cur) cur = [r.coords[j - 1]]; cur.push(r.coords[j]); }
-      else if (cur) { L.polyline(cur, { color: col, weight: 6, dashArray: '8 8', interactive: false }).addTo(routeLayer); cur = null; }
-    }
-    if (cur) L.polyline(cur, { color: col, weight: 6, dashArray: '8 8', interactive: false }).addTo(routeLayer);
+  let cur = [r.coords[0]], ch = seg[1] || 'R';
+  const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: 7, opacity: 1, interactive: false, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).addTo(routeLayer); };
+  for (let j = 1; j < r.coords.length; j++) {
+    const c = seg[j] || 'R';
+    if (c !== ch) { flush(); cur = [r.coords[j - 1]]; ch = c; }
+    cur.push(r.coords[j]);
   }
-  for (const gp of r.gaps || []) L.polyline(gp, { color: '#1546d1', weight: 3, dashArray: '2 8', interactive: false }).addTo(routeLayer);
+  flush();
+  for (const gp of r.gaps || []) L.polyline(gp, { color: '#0060de', weight: 3, dashArray: '2 8', interactive: false }).addTo(routeLayer);
 }
 function routeNote(r) {
   if (!r || r.error) return '';
@@ -731,6 +777,7 @@ async function navUpdate() {
   const ch = (r.seg || '')[Math.min((r.seg || '').length - 1, NAV.idx + 1)];
   const wn = $('#navWarn');
   wn.style.display = ch === 'o' || ch === 'r' ? 'block' : 'none';
+  const chip = $('#navType'); if (chip) { chip.textContent = { R: 'Route', v: 'Chemin autorisé probable', o: 'Chemin incertain', r: 'Voie probablement interdite' }[ch] || 'Route'; chip.style.background = SEGCOL[ch] || SEGCOL.R; }
   wn.textContent = ch === 'r' ? 'Voie probablement interdite : vérifie la signalisation' : 'Tu roules sur un chemin au statut incertain';
   wn.style.background = ch === 'r' ? '#d6332a' : '#f08c00'; wn.style.color = ch === 'r' ? '#fff' : '#1a1a1a';
 }
@@ -768,7 +815,7 @@ function depCellSet() { if (!depCells) depCells = new Set(Object.values(depsInst
 const cellUrl = k => new URL('data/c/' + k + '.json', location.href).href;
 function ingestCompact(k, d) {
   const w = d.w.map(([i, t, n, enc]) => { const g = new Array(enc.length); let a = 0, b = 0; for (let q = 0; q < enc.length; q += 2) { a += enc[q]; b += enc[q + 1]; g[q] = a / 1e6; g[q + 1] = b / 1e6; } return { i, t, n, g }; });
-  ingest(k, { t: Date.parse(d.date) || Date.now(), w, b: d.b.map(([i, la, lo, t]) => ({ i, la, lo, t })) });
+  ingest(k, { t: Date.parse(d.date) || Date.now(), w, b: d.b.map(([i, la, lo, t]) => ({ i, la, lo, t })), p: d.p || [] });
 }
 async function loadDepCell(k) {
   let c; try { c = await caches.open(DEPCACHE); } catch (e) {}
@@ -1001,10 +1048,19 @@ function settingsPanel() {
 // ---------- Fonds de carte & légende ----------
 $('#bLayers').onclick = () => {
   openSheet('<h2>Fond de carte' + X + '</h2>' + Object.entries(BASES).map(([k, b]) => '<button data-b="' + k + '" style="width:100%;margin-bottom:6px;text-align:left' + (S.base === k ? ';outline:3px solid #def503' : '') + '">' + esc(b.n) + '</button>').join('') +
+    '<hr><p><b>Sur la vue satellite</b></p>' +
+    Object.entries(HYB).map(([k, h]) => '<div class="toggle"><span>' + esc(h.n) + '</span><input type="checkbox" data-h="' + k + '"' + ((S.hyb || {})[k] !== false ? ' checked' : '') + '></div>').join('') +
+    '<hr><p><b>Points utiles</b></p>' +
+    '<div class="toggle"><span>Stations-service</span><input type="checkbox" id="tgF"' + (S.poiFuel ? ' checked' : '') + '></div>' +
+    '<div class="toggle"><span>Gendarmeries et police</span><input type="checkbox" id="tgG"' + (S.poiPolice ? ' checked' : '') + '></div>' +
+    '<p class="small">Disponibles dans les départements téléchargés.</p>' +
     '<hr><p><b>Zones réglementées</b> <span class="small">(couches IGN, utiles pour repérer les forêts domaniales et réserves souvent fermées aux motos)</span></p>' +
     Object.entries(OVERS).map(([k, o]) => '<div class="toggle"><span>' + esc(o.n) + '</span><input type="checkbox" data-o="' + k + '"' + (overLayers[k] ? ' checked' : '') + '></div>').join(''));
   document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { setBase(b.dataset.b); $('#bLayers').click(); });
   document.querySelectorAll('[data-o]').forEach(c => c.onchange = () => setOver(c.dataset.o, c.checked));
+  document.querySelectorAll('[data-h]').forEach(c => c.onchange = () => { S.hyb = Object.assign({}, S.hyb, { [c.dataset.h]: c.checked }); saveS(); drawHybrid(); });
+  $('#tgF').onchange = e => { S.poiFuel = e.target.checked; saveS(); syncFuelBtn(); drawPois(visibleKeys()); };
+  $('#tgG').onchange = e => { S.poiPolice = e.target.checked; saveS(); drawPois(visibleKeys()); };
 };
 $('#bLegend').onclick = () => { const on = $('#legend').style.display === 'none'; $('#legend').style.display = on ? '' : 'none'; $('#bLegend').classList.toggle('on', on); S.legend = on; saveS(); };
 if (S.legend === false) { $('#legend').style.display = 'none'; $('#bLegend').classList.remove('on'); }
@@ -1015,6 +1071,9 @@ $('#bSat').onclick = () => {
   else { S.lastPlan = S.base; setBase('photo'); toast('Vue satellite', 1200); }
 };
 $('#bSat').classList.toggle('on', S.base === 'photo');
+function syncFuelBtn() { $('#bFuel').classList.toggle('on', !!S.poiFuel); }
+$('#bFuel').onclick = () => { S.poiFuel = !S.poiFuel; saveS(); syncFuelBtn(); drawPois(visibleKeys()); toast(S.poiFuel ? 'Stations-service affichées' : 'Stations-service masquées', 1400); };
+syncFuelBtn();
 $('#bLogo').onclick = () => openSheet('<h2>ROCCODURO' + X + '</h2><img src="logo.jpg" alt="Logo ROCCODURO" style="width:100%;max-width:340px;display:block;margin:0 auto 10px;border-radius:14px;background:#fff">' +
   '<p>GPS enduro : chemins colorés selon la probabilité d\'autorisation, itinéraires qui privilégient les chemins, guidage, signalements partagés, mode hors ligne.</p>' +
   '<p class="small">Données : © contributeurs OpenStreetMap, © IGN. Les couleurs sont une estimation : le panneau sur place fait foi.</p>');
