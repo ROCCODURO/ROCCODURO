@@ -707,9 +707,9 @@ const SEGCOL = { R: '#0060de', v: '#1f9d49', o: '#f08c00', r: '#d6332a' };
 function drawRoute() {
   routeLayer.clearLayers();
   const r = R.res; if (!r || r.error) return;
-  const RW = NAV.on ? [9, 7, 4] : [12, 9.5, 5.5]; // contour sombre, liseré blanc, couleur
+  const RW = NAV.on ? [10, 8, 4] : [12.5, 10, 5.5]; // contour sombre, contour jaune fluo, couleur
   L.polyline(r.coords, { color: '#0b1630', weight: RW[0], opacity: 0.85, interactive: false }).addTo(routeLayer);
-  L.polyline(r.coords, { color: '#0b1630', weight: RW[1], opacity: 0.35, interactive: false }).addTo(routeLayer);
+  L.polyline(r.coords, { color: '#def503', weight: RW[1], opacity: 1, interactive: false }).addTo(routeLayer); // contour jaune fluo : l'itinéraire ressort sur les chemins verts
   const seg = r.seg || '';
   let cur = [r.coords[0]], ch = seg[1] || 'R';
   const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: RW[2], opacity: 1, interactive: !NAV.on, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); segmentMenu(ev.latlng); }).addTo(routeLayer); };
