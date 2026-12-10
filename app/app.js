@@ -430,7 +430,20 @@ map.on('moveend', () => {
 
 // Lien Street View officiel de Google Maps (ouvre l'appli Google Maps si elle est installée, sinon le navigateur)
 const svUrl = (la, lo) => 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + la.toFixed(6) + ',' + lo.toFixed(6);
-const svBtn = (la, lo) => '<a class="svlink" href="' + svUrl(la, lo) + '" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M9 21v-6H7.5v-4a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v4H15v6"/></svg>Voir en Street View</a>';
+// Avec une clé Google (gratuite pour l'intégration), Street View s'ouvre dans une bulle, sans quitter l'appli
+const GKEY = ''; // clé publique de l'appli (limitée au site) : à renseigner, sinon celle des Réglages
+const gkey = () => GKEY || S.gkey || '';
+function streetView(la, lo, heading) {
+  if (!gkey()) { window.open(svUrl(la, lo), '_blank', 'noopener'); return; }
+  const src = 'https://www.google.com/maps/embed/v1/streetview?key=' + encodeURIComponent(gkey()) + '&location=' + la.toFixed(6) + ',' + lo.toFixed(6) + '&fov=90' + (heading != null ? '&heading=' + Math.round(heading) : '') + '&language=fr';
+  let box = $('#svBox');
+  if (!box) { box = document.createElement('div'); box.id = 'svBox'; document.body.appendChild(box); }
+  box.innerHTML = '<div class="svh"><b>Street View</b><a href="' + svUrl(la, lo) + '" target="_blank" rel="noopener">Ouvrir dans Maps</a><button id="svX" aria-label="Fermer">✕</button></div><iframe src="' + src + '" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>';
+  box.classList.add('on');
+  $('#svX').onclick = () => { box.classList.remove('on'); box.innerHTML = ''; };
+}
+document.addEventListener('click', ev => { const a = ev.target.closest && ev.target.closest('a.svlink'); if (a && gkey()) { ev.preventDefault(); streetView(+a.dataset.la, +a.dataset.lo, a.dataset.h ? +a.dataset.h : null); } });
+const svBtn = (la, lo, h) => '<a class="svlink" data-la="' + la + '" data-lo="' + lo + '"' + (h != null ? ' data-h="' + Math.round(h) + '"' : '') + ' href="' + svUrl(la, lo) + '" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M9 21v-6H7.5v-4a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v4H15v6"/></svg>Voir en Street View</a>';
 function showWay(w, ll) {
   const a = w._st || Core.applyReports(w, repPrep);
   const lbl = { vert: 'Probablement autorisé', orange: 'Statut incertain', rouge: a.p <= 5 ? 'Interdit' : 'Très probablement interdit' }[a.st];
@@ -694,7 +707,7 @@ function segmentMenu(ll) {
     '<p class="small">Tu préfères passer ailleurs ? L\'itinéraire est recalculé sans ce tronçon.</p>' +
     '<button class="pri" id="sgAvoid" style="width:100%"' + (wid ? '' : ' disabled') + '>Éviter ce tronçon</button>' +
     '<button id="sgVia" style="width:100%;margin-top:8px">Choisir un chemin à la place (toucher la carte)</button>' +
-    '<div class="row" style="margin-top:8px">' + svBtn(ll.lat, ll.lng) + '</div>' +
+    '<div class="row" style="margin-top:8px">' + svBtn(ll.lat, ll.lng, routeBearing(r, j)) + '</div>' +
     (wid ? '' : '<p class="small">Recalcule l\'itinéraire pour pouvoir éviter un tronçon.</p>'));
   $('#sgAvoid').onclick = () => { R.avoid.add(wid); computeRoute(); };
   $('#sgVia').onclick = () => { R.avoid.add(wid); pick = { kind: 'via' }; $('#sheet').classList.remove('open'); toast('Touche le chemin par lequel tu veux passer', 4000); };
@@ -1141,12 +1154,15 @@ function settingsPanel() {
     '<label for="sK">Clé publique (anon)</label><input type="text" id="sK" value="' + esc(S.sbKey) + '">' +
     '<button id="sSync" style="width:100%;margin-top:10px">Enregistrer et synchroniser</button>' +
     '<div class="row" style="margin-top:8px"><button id="sExp">Exporter mes signalements</button><button id="sImp">Importer un fichier</button></div><input type="file" id="sFile" accept=".geojson,.json,application/json" hidden>' +
+    '<hr><p><b>Street View dans l\'appli</b><br><span class="small">Avec une clé Google Maps (gratuite pour cet usage), Street View s\'affiche dans une bulle au lieu d\'ouvrir Google Maps.</span></p>' +
+    '<label for="sG">Clé Google Maps</label><input type="text" id="sG" autocomplete="off" value="' + esc(S.gkey || '') + '" placeholder="AIza…">' +
     '<hr><div class="row"><span class="small">Version de l\'appli : ' + APP_VERSION + '</span><button id="sUpd">Rechercher une mise à jour</button></div>' +
     '<hr><p class="small"><b>Rappel :</b> la loi du 3 janvier 1991 (art. L362-1 du Code de l\'environnement) autorise les véhicules à moteur sur les routes et chemins ouverts à la circulation publique, et l\'interdit dans les espaces naturels hors de ces voies. Maires et préfets peuvent fermer des chemins par arrêté, et un propriétaire peut fermer une voie privée. Les couleurs de l\'appli sont une estimation : le panneau sur place fait foi.</p>' +
     '<p class="small">Chemins : © contributeurs OpenStreetMap (ODbL). Fonds : © IGN, OpenTopoMap, OSM.</p>');
   $('#sV').onchange = e => { S.voice = e.target.checked; saveS(); };
   $('#sUpd').onclick = () => checkAppUpdate(true);
   $('#sDeps').onclick = () => depsPanel();
+  $('#sG').onchange = e => { S.gkey = e.target.value.trim(); saveS(); toast(S.gkey ? 'Street View s\'ouvrira dans l\'appli' : 'Street View s\'ouvrira dans Google Maps'); };
   document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { S.theme = b.dataset.th; saveS(); applyTheme(); document.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('sel', x === b)); });
   $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };
