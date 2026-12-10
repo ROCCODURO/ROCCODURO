@@ -431,7 +431,7 @@ map.on('moveend', () => {
 // Lien Street View officiel de Google Maps (ouvre l'appli Google Maps si elle est installée, sinon le navigateur)
 const svUrl = (la, lo) => 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + la.toFixed(6) + ',' + lo.toFixed(6);
 // Avec une clé Google (gratuite pour l'intégration), Street View s'ouvre dans une bulle, sans quitter l'appli
-const GKEY = ''; // clé publique de l'appli (limitée au site) : à renseigner, sinon celle des Réglages
+const GKEY = 'AIzaSyDXZsl6SJFnxOKgpdpkWSN63q34phJjSyk'; // clé publique de l'appli, limitée au site roccoduro.github.io et à Maps Embed API
 const gkey = () => GKEY || S.gkey || '';
 function streetView(la, lo, heading) {
   if (!gkey()) { window.open(svUrl(la, lo), '_blank', 'noopener'); return; }
