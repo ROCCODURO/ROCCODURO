@@ -26,6 +26,10 @@
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.4 "Barlow Semi Condensed","Barlow","Roboto Condensed",system-ui,sans-serif}
 button,input,select{font:inherit;color:inherit}
+/* pas de sélection bleue ni de menu iOS lors d'un appui long sur la carte */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,select{-webkit-user-select:text;user-select:text}
+#map,#map *{-webkit-tap-highlight-color:transparent}
 button{cursor:pointer;border:0;border-radius:12px;background:var(--bg3);min-height:44px;padding:0 14px;font-weight:600}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 button.pri{background:var(--acc);color:#0b0b0b;font-style:italic;font-weight:800}
