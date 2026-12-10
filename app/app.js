@@ -537,7 +537,7 @@ function onPos(p) {
   if (!meMk) { meMk = L.marker(ll, { icon: meIcon(h), zIndexOffset: 1000, interactive: false }).addTo(map); meAcc = L.circle(ll, { radius: c.accuracy, weight: 1, color: '#0060de', fillOpacity: 0.08, interactive: false }).addTo(map); }
   else { meMk.setLatLng(ll); meMk.setIcon(meIcon(document.body.classList.contains('nav3d') ? 0 : h)); meAcc.setLatLng(ll).setRadius(c.accuracy); }
   const v3 = document.body.classList.contains('nav3d');
-  if (follow) map.setView(ll, NAV.on ? (v3 ? 16 : 17) : Math.max(map.getZoom(), 15), { animate: !v3 });
+  if (follow) map.setView(ll, NAV.on ? navZoom() : Math.max(map.getZoom(), 15), { animate: !v3 });
   if (NAV.on) navUpdate();
 }
 let watchId = null;
@@ -842,7 +842,7 @@ async function startNav() {
   if (!R.res || R.res.error) return;
   if (!R.savedId) saveRoute('Guidage du ' + new Date().toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' – ' + fmtD(R.res.length), true).catch(() => {});
   say('Guidage démarré'); // débloque la voix (geste utilisateur requis sur iPhone)
-  NAV.on = true; restyle(); drawRoute(); NAV.idx = 0; NAV.along = 0; NAV.off = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(R.res, R.ptsResolved);
+  NAV.on = true; NAV.z = null; restyle(); drawRoute(); NAV.idx = 0; NAV.along = 0; NAV.off = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(R.res, R.ptsResolved);
   closeSheet(); document.body.classList.add('navon'); try { setView3d(S.nav3d === true); } catch (e) { console.warn(e); } $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
   follow = true; startWatch();
   try { if (navigator.wakeLock) { NAV.wake = await navigator.wakeLock.request('screen'); } } catch (e) {}
@@ -850,7 +850,7 @@ async function startNav() {
 }
 document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
 function stopNav() {
-  NAV.on = false; setView3d(false); restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
+  NAV.on = false; showRecenter(false); setView3d(false); restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
   try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
@@ -871,7 +871,34 @@ function setView3d(on) {
   const btn = $('#navView'); if (btn) btn.textContent = on ? 'Vue 2D' : 'Vue 3D';
   setBase(S.base); // en 3D, images normales (moins lourdes) : le zoom de guidage est plus large
   map.invalidateSize({ pan: false });
-  if (me && NAV.on) map.setView([me.lat, me.lon], on ? 16 : 17, { animate: false });
+  if (me && NAV.on) map.setView([me.lat, me.lon], navZoom(), { animate: false });
+}
+// Zoom +/- et déplacement de la carte pendant le guidage (y compris en 3D)
+const navZoom = () => NAV.z || (document.body.classList.contains('nav3d') ? 16 : 17);
+function navZoomBy(d) {
+  NAV.z = Math.max(12, Math.min(19, navZoom() + d));
+  if (follow && me) map.setView([me.lat, me.lon], NAV.z, { animate: false }); else map.setZoom(NAV.z, { animate: false });
+}
+$('#nzIn').onclick = () => navZoomBy(1);
+$('#nzOut').onclick = () => navZoomBy(-1);
+let recT;
+function showRecenter(on) { $('#nzRe').style.display = on ? 'grid' : 'none'; clearTimeout(recT); if (on) recT = setTimeout(recenter, 20000); }
+function recenter() { follow = true; showRecenter(false); if (me) map.setView([me.lat, me.lon], navZoom(), { animate: false }); }
+$('#nzRe').onclick = recenter;
+map.on('dragstart', () => { if (NAV.on) showRecenter(true); });
+{ // glisser la carte inclinée : on convertit le mouvement du doigt dans le plan de la carte
+  const el = map.getContainer(); let pd = null;
+  el.addEventListener('pointerdown', e => { if (!document.body.classList.contains('nav3d')) return; pd = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+  el.addEventListener('pointermove', e => {
+    if (!pd || e.pointerId !== pd.id) return;
+    const dx = e.clientX - pd.x, dy = e.clientY - pd.y; if (Math.abs(dx) + Math.abs(dy) < 2) return;
+    pd.x = e.clientX; pd.y = e.clientY;
+    const a = (NAV.rot || 0) * Math.PI / 180, dyp = dy / Math.cos(34 * Math.PI / 180);
+    const mx = dx * Math.cos(a) + dyp * Math.sin(a), my = -dx * Math.sin(a) + dyp * Math.cos(a);
+    if (follow) { follow = false; showRecenter(true); } else showRecenter(true);
+    map.panBy([-mx, -my], { animate: false });
+  });
+  const end = () => { pd = null; }; el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 $('#navView').onclick = () => { S.nav3d = !document.body.classList.contains('nav3d'); saveS(); setView3d(S.nav3d); if (me) navUpdate(); };
 function routeBearing(r, idx) { // sens du tracé 25 m devant la position

@@ -193,6 +193,9 @@ a{color:var(--acc)}
 #navBot .acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 #navBot button{min-height:52px}
 body.navon #fabs{display:none}
+#navZoom{pointer-events:auto;position:absolute;right:10px;top:42%;display:flex;flex-direction:column;gap:8px}
+#navZoom button{width:52px;min-height:52px;padding:0;font-size:28px;font-weight:800;background:var(--bg);box-shadow:0 2px 10px #0008;display:grid;place-items:center}
+#navZoom #nzRe{display:none;background:var(--blue);color:#fff}
 /* Vue 3D de guidage : grande carte inclinée et tournée, la position est en bas de l'écran */
 body.nav3d{background:#0b1630}
 body.nav3d #map{inset:auto;width:var(--D);height:var(--D);left:calc(50% - var(--D) / 2);top:calc(66% - var(--D) / 2);transform:perspective(900px) rotateX(34deg) rotateZ(var(--rot,0deg));transition:transform .9s linear}
@@ -202,6 +205,7 @@ body.nav3d #nav::before{content:'';position:absolute;left:0;right:0;top:0;height
 <div id="nav" aria-live="assertive">
   <div id="navTop"><div id="navArrow"></div><div><div id="navDist">–</div><div id="navText">Recherche du signal GPS…</div></div></div>
   <div id="navType" style="pointer-events:none;position:absolute;left:10px;top:calc(var(--st) + 112px);color:#fff;font-weight:800;font-style:italic;border-radius:20px;padding:4px 12px;background:var(--blue);box-shadow:0 2px 8px #0008">Route</div>
+  <div id="navZoom"><button id="nzIn" aria-label="Zoomer">+</button><button id="nzOut" aria-label="Dézoomer">−</button><button id="nzRe" aria-label="Recentrer sur ma position"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4 21l8-4 8 4z"/></svg></button></div>
   <div id="navWarn">Tu roules sur un chemin au statut incertain</div>
   <div id="navBot">
     <div class="st"><div><strong id="navLeft">–</strong>restant</div><div><strong id="navEta">–</strong>arrivée</div><div><strong id="navSpeed">–</strong>km/h</div></div>
