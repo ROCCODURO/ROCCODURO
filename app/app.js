@@ -90,7 +90,7 @@ function setBase(k) {
   const b = BASES[k];
   // sur écran Retina on charge les images du niveau de zoom suivant : image bien plus nette
   const o = Object.assign({ maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK }, b.o);
-  if (RETINA && b.sharp) { o.zoomOffset = 1; o.tileSize = 128; o.maxNativeZoom = Math.max(0, (o.maxNativeZoom || 19) - 1); o.minZoom = 1; }
+  if (RETINA && b.sharp && !document.body.classList.contains('nav3d')) { o.zoomOffset = 1; o.tileSize = 128; o.maxNativeZoom = Math.max(0, (o.maxNativeZoom || 19) - 1); o.minZoom = 1; }
   baseLayer = L.tileLayer(b.url, o).addTo(map);
   baseLayer.bringToBack();
   S.base = k; saveS();
@@ -494,8 +494,9 @@ function onPos(p) {
   me = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, h, t: Date.now() };
   const ll = [me.lat, me.lon];
   if (!meMk) { meMk = L.marker(ll, { icon: meIcon(h), zIndexOffset: 1000, interactive: false }).addTo(map); meAcc = L.circle(ll, { radius: c.accuracy, weight: 1, color: '#0060de', fillOpacity: 0.08, interactive: false }).addTo(map); }
-  else { meMk.setLatLng(ll); meMk.setIcon(meIcon(h)); meAcc.setLatLng(ll).setRadius(c.accuracy); }
-  if (follow) map.setView(ll, Math.max(map.getZoom(), NAV.on ? 17 : 15), { animate: true });
+  else { meMk.setLatLng(ll); meMk.setIcon(meIcon(document.body.classList.contains('nav3d') ? 0 : h)); meAcc.setLatLng(ll).setRadius(c.accuracy); }
+  const v3 = document.body.classList.contains('nav3d');
+  if (follow) map.setView(ll, NAV.on ? (v3 ? 16 : 17) : Math.max(map.getZoom(), 15), { animate: !v3 });
   if (NAV.on) navUpdate();
 }
 let watchId = null;
@@ -664,11 +665,12 @@ const SEGCOL = { R: '#0060de', v: '#1f9d49', o: '#f08c00', r: '#d6332a' };
 function drawRoute() {
   routeLayer.clearLayers();
   const r = R.res; if (!r || r.error) return;
-  L.polyline(r.coords, { color: '#0b1630', weight: 15, opacity: 0.85, interactive: false }).addTo(routeLayer);
-  L.polyline(r.coords, { color: '#fff', weight: 12, opacity: 1, interactive: false }).addTo(routeLayer);
+  const RW = NAV.on ? [9, 7, 4] : [12, 9.5, 5.5]; // contour sombre, liseré blanc, couleur
+  L.polyline(r.coords, { color: '#0b1630', weight: RW[0], opacity: 0.85, interactive: false }).addTo(routeLayer);
+  L.polyline(r.coords, { color: '#fff', weight: RW[1], opacity: 1, interactive: false }).addTo(routeLayer);
   const seg = r.seg || '';
   let cur = [r.coords[0]], ch = seg[1] || 'R';
-  const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: 7, opacity: 1, interactive: !NAV.on, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); segmentMenu(ev.latlng); }).addTo(routeLayer); };
+  const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: RW[2], opacity: 1, interactive: !NAV.on, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); segmentMenu(ev.latlng); }).addTo(routeLayer); };
   for (let j = 1; j < r.coords.length; j++) {
     const c = seg[j] || 'R';
     if (c !== ch) { flush(); cur = [r.coords[j - 1]]; ch = c; }
@@ -798,18 +800,48 @@ async function startNav() {
   if (!R.savedId) saveRoute('Guidage du ' + new Date().toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' – ' + fmtD(R.res.length), true).catch(() => {});
   say('Guidage démarré'); // débloque la voix (geste utilisateur requis sur iPhone)
   NAV.on = true; restyle(); drawRoute(); NAV.idx = 0; NAV.along = 0; NAV.off = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(R.res, R.ptsResolved);
-  closeSheet(); document.body.classList.add('navon'); $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
+  closeSheet(); document.body.classList.add('navon'); setView3d(S.nav3d !== false); $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
   follow = true; startWatch();
   try { if (navigator.wakeLock) { NAV.wake = await navigator.wakeLock.request('screen'); } } catch (e) {}
   if (me) navUpdate();
 }
 document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
 function stopNav() {
-  NAV.on = false; restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
+  NAV.on = false; setView3d(false); restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
   try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
 $('#navStop').onclick = stopNav;
+// Vue en perspective « GPS voiture » : la carte tourne dans le sens de marche et s'incline vers l'horizon
+function setView3d(on) {
+  const b = document.body;
+  if (on) {
+    // carte carrée assez grande pour remplir l'écran incliné, mais limitée (taille maximale d'image sur iPhone)
+    const D = Math.min(1800, Math.round(2.1 * Math.max(innerWidth, innerHeight)));
+    document.documentElement.style.setProperty('--D', D + 'px');
+    b.classList.add('nav3d'); canvas.options.padding = 0; map.dragging.disable(); map.touchZoom.disable(); map.doubleClickZoom.disable();
+  } else {
+    b.classList.remove('nav3d'); canvas.options.padding = 0.3; document.documentElement.style.setProperty('--rot', '0deg'); NAV.rot = 0;
+    map.dragging.enable(); map.touchZoom.enable(); map.doubleClickZoom.enable();
+  }
+  const btn = $('#navView'); if (btn) btn.textContent = on ? 'Vue 2D' : 'Vue 3D';
+  setBase(S.base); // en 3D, images normales (moins lourdes) : le zoom de guidage est plus large
+  map.invalidateSize({ pan: false });
+  if (me && NAV.on) map.setView([me.lat, me.lon], on ? 16 : 17, { animate: false });
+}
+$('#navView').onclick = () => { S.nav3d = !document.body.classList.contains('nav3d'); saveS(); setView3d(S.nav3d); if (me) navUpdate(); };
+function routeBearing(r, idx) { // sens du tracé 25 m devant la position
+  const a = r.coords[Math.min(idx, r.coords.length - 1)]; let j = idx;
+  while (j < r.coords.length - 1 && r.cum[j] - r.cum[idx] < 25) j++;
+  const b = r.coords[j]; return a && b && (a[0] !== b[0] || a[1] !== b[1]) ? Core.bearing(a[0], a[1], b[0], b[1]) : null;
+}
+function turnMap(h) {
+  if (h == null || !document.body.classList.contains('nav3d')) return;
+  const cur = NAV.rot || 0, target = -h, d = ((target - cur) % 360 + 540) % 360 - 180;
+  NAV.rot = cur + d;
+  document.documentElement.style.setProperty('--rot', NAV.rot + 'deg');
+  if (meMk) meMk.setIcon(meIcon(0)); // la flèche pointe toujours vers le haut : c'est la carte qui tourne
+}
 $('#navRep').onclick = () => { if (me) reportForm(me.lat, me.lon); };
 async function navUpdate() {
   const r = R.res; if (!r || r.error || !me) return;
@@ -831,6 +863,7 @@ async function navUpdate() {
     } catch (e) { $('#navText').textContent = e.message; }
     return;
   }
+  turnMap(loc.d < 40 ? routeBearing(r, NAV.idx) : me.h);
   const left = Math.max(0, r.length - NAV.along);
   const next = r.instructions.find(i => i.at > NAV.along + 3) || r.instructions[r.instructions.length - 1];
   const dn = Math.max(0, next.at - NAV.along);
@@ -1047,7 +1080,7 @@ async function offlinePanel() {
     toast('Données hors ligne effacées'); offlinePanel();
   };
 }
-$('#bOffline').onclick = () => depsPanel();
+
 function tileUrl(x, y, z) {
   const b = BASES[S.base];
   return b.url.replace('{s}', 'abc'[(x + y) % 3]).replace('{z}', z).replace('{x}', x).replace('{y}', y);
@@ -1095,6 +1128,7 @@ $('#bSettings').onclick = settingsPanel;
 function settingsPanel() {
   openSheet('<h2>Réglages' + X + '</h2>' +
     '<label>Apparence</label><div class="chips2" id="sTheme">' + [['sombre', 'Sombre'], ['clair', 'Clair'], ['auto', 'Comme le téléphone']].map(([k, l]) => '<button data-th="' + k + '"' + ((S.theme || 'sombre') === k ? ' class="sel"' : '') + '>' + l + '</button>').join('') + '</div>' +
+    '<button class="pri" id="sDeps" style="width:100%;margin-bottom:6px">Mes départements (cartes des chemins)</button>' +
     '<div class="toggle"><span>Guidage vocal</span><input type="checkbox" id="sV"' + (S.voice ? ' checked' : '') + '></div>' +
     '<div class="toggle"><span>Chemins colorés aussi dans les villes</span><input type="checkbox" id="sU"' + (S.showUrban ? ' checked' : '') + '></div>' +
 
@@ -1108,6 +1142,7 @@ function settingsPanel() {
     '<p class="small">Chemins : © contributeurs OpenStreetMap (ODbL). Fonds : © IGN, OpenTopoMap, OSM.</p>');
   $('#sV').onchange = e => { S.voice = e.target.checked; saveS(); };
   $('#sUpd').onclick = () => checkAppUpdate(true);
+  $('#sDeps').onclick = () => depsPanel();
   document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { S.theme = b.dataset.th; saveS(); applyTheme(); document.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('sel', x === b)); });
   $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };

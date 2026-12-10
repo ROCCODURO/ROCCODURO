@@ -113,10 +113,12 @@ body.legoff #legend{display:none}body.legoff #legOpen{display:block}body.navon #
 <div id="toast" role="status"></div>
 
 <style>
-#bar{position:absolute;z-index:1000;left:0;right:0;bottom:0;padding:10px 10px calc(var(--sb) + 10px);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:linear-gradient(var(--fade0),var(--fade) 30%)}
-#bar button{min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:14px;background:var(--bg);box-shadow:0 2px 10px #0006}
+#bar{position:absolute;z-index:1000;left:0;right:0;bottom:0;padding:10px 10px calc(var(--sb) + 10px);display:flex;justify-content:center;align-items:center;gap:10px;pointer-events:none;background:none}
+#bar button{pointer-events:auto;min-height:58px;display:flex;align-items:center;justify-content:center;gap:8px;background:var(--bg);box-shadow:0 2px 10px #0006}
+#bar .go{flex:0 1 240px;font-size:19px;font-style:italic;font-weight:800;border-radius:30px;background:var(--acc);color:#0b0b0b;border:0}
+#bar .rep{position:absolute;right:10px;width:52px;min-height:52px;padding:0;border-radius:50%}
 #bar button.pri{background:var(--acc)}
-#bar button{border-bottom:3px solid var(--blue)}
+#bar .rep{border:2px solid var(--blue)}
 #sheet{position:absolute;z-index:1100;left:0;right:0;bottom:0;max-height:78vh;overflow:auto;background:var(--bg);border-radius:18px 18px 0 0;padding:6px 16px calc(var(--sb) + 18px);box-shadow:0 -6px 30px #000a;transform:translateY(105%);transition:transform .22s ease}
 #sheet.open{transform:none}
 #sheet .grab{width:44px;height:5px;border-radius:3px;background:var(--bg3);margin:4px auto 8px}
@@ -157,9 +159,8 @@ hr{border:0;border-top:1px solid var(--bg3);margin:14px 0}
 a{color:var(--acc)}
 </style>
 <nav id="bar">
-  <button id="bRoute"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></svg>Itinéraire</button>
-  <button id="bReport"><svg class="i" viewBox="0 0 24 24"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Signaler</button>
-  <button id="bOffline"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg>Départements</button>
+  <button id="bRoute" class="go"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></svg>Itinéraire</button>
+  <button id="bReport" class="rep" aria-label="Signaler"><svg class="i" viewBox="0 0 24 24"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg></button>
 </nav>
 <section id="sheet" aria-live="polite"><div class="grab"></div><div id="sheetBody"></div></section>
 
@@ -176,9 +177,14 @@ a{color:var(--acc)}
 #navBot .st{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
 #navBot .st div{font-size:12px;color:var(--mute)}
 #navBot strong{display:block;font-size:24px;color:var(--ink);line-height:1.05;white-space:nowrap}
-#navBot .acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#navBot .acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 #navBot button{min-height:52px}
 body.navon #fabs{display:none}
+/* Vue 3D de guidage : grande carte inclinée et tournée, la position est en bas de l'écran */
+body.nav3d{background:#0b1630}
+body.nav3d #map{inset:auto;width:var(--D);height:var(--D);left:calc(50% - var(--D) / 2);top:calc(72% - var(--D) / 2);transform:perspective(1000px) rotateX(40deg) rotateZ(var(--rot,0deg));transition:transform .9s linear}
+body.nav3d .leaflet-control-container{display:none}
+body.nav3d #nav::before{content:'';position:absolute;left:0;right:0;top:0;height:30%;background:linear-gradient(#0b1630,#0b163000);pointer-events:none}
 </style>
 <div id="nav" aria-live="assertive">
   <div id="navTop"><div id="navArrow"></div><div><div id="navDist">–</div><div id="navText">Recherche du signal GPS…</div></div></div>
@@ -186,7 +192,7 @@ body.navon #fabs{display:none}
   <div id="navWarn">Tu roules sur un chemin au statut incertain</div>
   <div id="navBot">
     <div class="st"><div><strong id="navLeft">–</strong>restant</div><div><strong id="navEta">–</strong>arrivée</div><div><strong id="navSpeed">–</strong>km/h</div></div>
-    <div class="acts"><button id="navRep">Signaler ici</button><button id="navStop" class="danger">Quitter</button></div>
+    <div class="acts"><button id="navRep">Signaler</button><button id="navView">Vue 2D</button><button id="navStop" class="danger">Quitter</button></div>
   </div></div>
 </div>
 
