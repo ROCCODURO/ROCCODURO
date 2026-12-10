@@ -97,6 +97,8 @@ function setBase(k) {
   const sb = document.getElementById('bSat'); if (sb) sb.classList.toggle('on', k === 'photo');
 }
 // Routes IGN converties en gris clair, pixel par pixel (fonctionne aussi sur iPhone)
+// Les noms des villes passent au-dessus des traits colorés des chemins
+map.createPane('labels'); map.getPane('labels').style.zIndex = 450; map.getPane('labels').style.pointerEvents = 'none';
 const GreyTiles = L.TileLayer.extend({
   createTile(coords, done) {
     const c = document.createElement('canvas'); c.width = c.height = 256;
@@ -119,7 +121,7 @@ const hybLayers = {};
 function drawHybrid() {
   for (const k in HYB) {
     const on = S.base === 'photo' && (S.hyb || { noms: true, routes: true })[k] !== false;
-    if (on && !hybLayers[k]) hybLayers[k] = (k === 'routes' ? new GreyTiles(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, attribution: '© IGN', zIndex: 5 }) : L.tileLayer(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK, attribution: '© IGN', zIndex: 5 })).addTo(map);
+    if (on && !hybLayers[k]) hybLayers[k] = (k === 'routes' ? new GreyTiles(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, attribution: '© IGN', zIndex: 5 }) : L.tileLayer(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK, attribution: '© IGN', pane: 'labels' })).addTo(map);
     if (!on && hybLayers[k]) { map.removeLayer(hybLayers[k]); delete hybLayers[k]; }
   }
 }
@@ -330,7 +332,8 @@ function styleFor(w) {
   w._st = a;
   // en ville, pas de traits de couleur par défaut (on n'y roule pas) : réglable dans les calques
   if (!S.showUrban && (w.tags._u || (a.kind === 'road' && /^(residential|living_street|service)$/.test(w.tags.highway)))) return null;
-  const z = map.getZoom(), wt = z >= 16 ? 6 : z >= 14 ? 4.5 : 3;
+  // traits fins pour consulter la carte, plus épais pendant le guidage
+  const z = map.getZoom(), wt = NAV.on ? (z >= 16 ? 6 : z >= 14 ? 4.5 : 3) : (z >= 16 ? 3.5 : z >= 14 ? 2.6 : 2);
   if (a.kind === 'road') return a.st === 'vert' ? null : { color: COL[a.st], weight: wt - 1, opacity: 0.9, dashArray: '2 6' };
   if (a.kind === 'foot') return { color: COL[a.st], weight: Math.max(2, wt - 2), opacity: 0.85, dashArray: '6 6' };
   return { color: COL[a.st], weight: wt, opacity: 0.92 };
@@ -793,7 +796,7 @@ async function startNav() {
   if (!R.res || R.res.error) return;
   if (!R.savedId) saveRoute('Guidage du ' + new Date().toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' – ' + fmtD(R.res.length), true).catch(() => {});
   say('Guidage démarré'); // débloque la voix (geste utilisateur requis sur iPhone)
-  NAV.on = true; NAV.idx = 0; NAV.along = 0; NAV.off = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(R.res, R.ptsResolved);
+  NAV.on = true; restyle(); drawRoute(); NAV.idx = 0; NAV.along = 0; NAV.off = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(R.res, R.ptsResolved);
   closeSheet(); document.body.classList.add('navon'); $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
   follow = true; startWatch();
   try { if (navigator.wakeLock) { NAV.wake = await navigator.wakeLock.request('screen'); } } catch (e) {}
@@ -801,7 +804,7 @@ async function startNav() {
 }
 document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
 function stopNav() {
-  NAV.on = false; document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
+  NAV.on = false; restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
   try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
