@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ROCCODURO</string>
+    <string name="title_activity_main">ROCCODURO</string>
+    <string name="package_name">io.github.roccoduro.app</string>
+    <string name="custom_url_scheme">io.github.roccoduro.app</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">Guidage ROCCODURO</string>
+    <string name="capacitor_background_geolocation_notification_color">#def503</string>
+</resources>

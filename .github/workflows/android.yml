@@ -1,0 +1,48 @@
+name: Appli Android
+
+# Fabrique le fichier d'installation Android (APK) et le met à disposition dans « Releases ».
+# L'appli charge le site ROCCODURO : les retouches de l'appli n'ont pas besoin d'un nouvel APK.
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Dépendances
+        run: npm ci
+      - name: Synchronisation Capacitor
+        run: npx cap sync android
+      - name: Construction de l'APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../roccoduro.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: ROCCODURO pour Android
+          body: |
+            Appli ROCCODURO pour Android. Sur le téléphone, télécharge **roccoduro.apk** puis ouvre-le pour l'installer
+            (autorise l'installation depuis ton navigateur si Android le demande).
+          files: mobile/roccoduro.apk
+          make_latest: true

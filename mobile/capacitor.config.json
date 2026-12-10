@@ -1,0 +1,20 @@
+{
+  "appId": "io.github.roccoduro.app",
+  "appName": "ROCCODURO",
+  "webDir": "www",
+  "server": {
+    "url": "https://roccoduro.github.io/ROCCODURO/",
+    "allowNavigation": [
+      "roccoduro.github.io"
+    ]
+  },
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": true,
+    "backgroundColor": "#0b1630"
+  },
+  "android": {
+    "backgroundColor": "#0b1630",
+    "useLegacyBridge": true
+  }
+}

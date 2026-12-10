@@ -514,7 +514,7 @@ async function geocode(v) {
 map.on('click', ev => { $('#results').style.display = 'none'; if (pick) mapPick(ev.latlng); });
 // Petite vibration (Android : API de vibration ; iPhone : astuce de l'interrupteur natif, iOS 18+)
 const hapticEl = (() => { try { const l = document.createElement('label'); l.style.display = 'none'; l.innerHTML = '<input type="checkbox" switch>'; document.body.appendChild(l); return l; } catch (e) { return null; } })();
-function haptic() { try { if (navigator.vibrate) navigator.vibrate(15); else if (hapticEl) hapticEl.click(); } catch (e) {} }
+function haptic() { try { if (NATIVE) plug('Haptics').impact({ style: 'MEDIUM' }); else if (navigator.vibrate) navigator.vibrate(15); else if (hapticEl) hapticEl.click(); } catch (e) {} }
 map.on('contextmenu', ev => { haptic(); placeMenu(ev.latlng.lat, ev.latlng.lng); });
 let tempMk;
 function placeMenu(la, lo, label) {
@@ -611,6 +611,23 @@ function onPos(p) {
   if (NAV.on) navUpdate();
 }
 let watchId = null;
+// ---------- Appli native (iPhone / Android via Capacitor) : GPS en arrière-plan, écran allumé, vibrations ----------
+const CAP = window.Capacitor;
+const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
+const plug = n => { try { return CAP.Plugins[n] || CAP.registerPlugin(n); } catch (e) { return null; } };
+let bgWatcher = null;
+async function startBgGps() {
+  if (!NATIVE || bgWatcher) return;
+  try {
+    const BG = plug('BackgroundGeolocation');
+    bgWatcher = await BG.addWatcher({ backgroundTitle: 'ROCCODURO', backgroundMessage: 'Guidage en cours', requestPermissions: true, stale: false, distanceFilter: 2 }, (loc, err) => {
+      if (err) { if (err.code === 'NOT_AUTHORIZED') toast('Autorise la localisation « Toujours » pour ROCCODURO dans les réglages du téléphone', 5000); return; }
+      if (loc) onPos({ coords: { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, speed: loc.speed, heading: loc.bearing } });
+    });
+  } catch (e) { console.warn(e); }
+}
+async function stopBgGps() { if (!bgWatcher) return; try { await plug('BackgroundGeolocation').removeWatcher({ id: bgWatcher }); } catch (e) {} bgWatcher = null; }
+function keepAwake(on) { if (!NATIVE) return; try { const K = plug('KeepAwake'); on ? K.keepAwake() : K.allowSleep(); } catch (e) {} }
 function startWatch() {
   if (watchId != null || !navigator.geolocation) return;
   watchId = navigator.geolocation.watchPosition(onPos, e => { if (e.code === 1) toast('Autorise la localisation pour ce site dans les réglages du navigateur', 5000); else if (!me) toast('Recherche du signal GPS…', 3000); }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
@@ -917,12 +934,14 @@ async function startNav() {
   closeSheet(); document.body.classList.add('navon'); try { setView3d(S.nav3d === true); } catch (e) { console.warn(e); } $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
   follow = true; startWatch();
   try { if (navigator.wakeLock) { NAV.wake = await navigator.wakeLock.request('screen'); } } catch (e) {}
+  keepAwake(true); startBgGps(); // appli native : le guidage continue écran verrouillé
   if (me) navUpdate();
 }
 document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
 function stopNav() {
   NAV.on = false; showRecenter(false); setView3d(false); restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
   try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
+  keepAwake(false); stopBgGps();
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
 $('#navStop').onclick = stopNav;
