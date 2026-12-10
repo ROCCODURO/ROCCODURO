@@ -571,8 +571,8 @@ function routePanel() {
     const r = R.res, L0 = r.length || 1, sh = r.share;
     const offPct = Math.round((sh.vert + sh.orange) / L0 * 100);
     res = '<hr><div class="stat"><div><strong>' + fmtD(r.length) + '</strong>distance</div><div><strong>' + offPct + ' %</strong>de chemins</div><div><strong>' + Math.round(r.length / 1000 / 25 * 60) + ' min</strong>≈ à 25 km/h</div></div>' +
-      '<div class="mix"><span style="width:' + sh.vert / L0 * 100 + '%;background:#1f9d49"></span><span style="width:' + sh.orange / L0 * 100 + '%;background:#f08c00"></span><span style="width:' + sh.route / L0 * 100 + '%;background:#0060de"></span><span style="width:' + sh.rouge / L0 * 100 + '%;background:#d6332a"></span></div>' +
-      '<div class="small">Le tracé suit ces couleurs : bleu = route, vert = chemin probablement autorisé, orange = incertain, rouge = probablement interdit</div>' +
+      '<div class="mix"><span style="width:' + sh.vert / L0 * 100 + '%;background:#1f9d49"></span><span style="width:' + sh.orange / L0 * 100 + '%;background:#f08c00"></span><span style="width:' + sh.route / L0 * 100 + '%;background:#ffffff;box-shadow:inset 0 0 0 1px #0004"></span><span style="width:' + sh.rouge / L0 * 100 + '%;background:#d6332a"></span></div>' +
+      '<div class="small">Le tracé suit ces couleurs : blanc = route, vert = chemin probablement autorisé, orange = incertain, rouge = probablement interdit</div>' +
       routeNote(r) +
       (R.avoid.size ? '<p class="small">' + R.avoid.size + ' tronçon(s) évité(s) · <a href="#" id="rUnav">tout rétablir</a></p>' : '') +
       '<button class="pri" id="rNav" style="width:100%;margin-top:12px;min-height:56px;font-size:19px">Démarrer le guidage</button>' +
@@ -664,13 +664,13 @@ async function computeRoute() {
   if (!NAV.on) routePanel();
 }
 // Le tracé prend la couleur de ce qu'il emprunte : bleu = route, vert / orange / rouge = chemin selon son statut
-const SEGCOL = { R: '#0060de', v: '#1f9d49', o: '#f08c00', r: '#d6332a' };
+const SEGCOL = { R: '#ffffff', v: '#1f9d49', o: '#f08c00', r: '#d6332a' };
 function drawRoute() {
   routeLayer.clearLayers();
   const r = R.res; if (!r || r.error) return;
   const RW = NAV.on ? [9, 7, 4] : [12, 9.5, 5.5]; // contour sombre, liseré blanc, couleur
   L.polyline(r.coords, { color: '#0b1630', weight: RW[0], opacity: 0.85, interactive: false }).addTo(routeLayer);
-  L.polyline(r.coords, { color: '#fff', weight: RW[1], opacity: 1, interactive: false }).addTo(routeLayer);
+  L.polyline(r.coords, { color: '#0b1630', weight: RW[1], opacity: 0.35, interactive: false }).addTo(routeLayer);
   const seg = r.seg || '';
   let cur = [r.coords[0]], ch = seg[1] || 'R';
   const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: RW[2], opacity: 1, interactive: !NAV.on, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); segmentMenu(ev.latlng); }).addTo(routeLayer); };
@@ -886,7 +886,7 @@ async function navUpdate() {
   const ch = (r.seg || '')[Math.min((r.seg || '').length - 1, NAV.idx + 1)];
   const wn = $('#navWarn');
   wn.style.display = ch === 'o' || ch === 'r' ? 'block' : 'none';
-  const chip = $('#navType'); if (chip) { chip.textContent = { R: 'Route', v: 'Chemin autorisé probable', o: 'Chemin incertain', r: 'Voie probablement interdite' }[ch] || 'Route'; chip.style.background = SEGCOL[ch] || SEGCOL.R; }
+  const chip = $('#navType'); if (chip) { chip.textContent = { R: 'Route', v: 'Chemin autorisé probable', o: 'Chemin incertain', r: 'Voie probablement interdite' }[ch] || 'Route'; chip.style.background = SEGCOL[ch] || SEGCOL.R; chip.style.color = (ch || 'R') === 'R' ? '#0b1630' : '#fff'; }
   wn.textContent = ch === 'r' ? 'Voie probablement interdite : vérifie la signalisation' : 'Tu roules sur un chemin au statut incertain';
   wn.style.background = ch === 'r' ? '#d6332a' : '#f08c00'; wn.style.color = ch === 'r' ? '#fff' : '#1a1a1a';
 }
