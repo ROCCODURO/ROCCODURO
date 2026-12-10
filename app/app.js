@@ -10,7 +10,7 @@ const fmtD = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
 // ---------- Réglages ----------
-const DEF = { pref: 4, uncertain: false, voice: true, base: 'photo', pseudo: '', sbUrl: '', sbKey: '', radius: 45, center: HOME, over: [] };
+const DEF = { pref: 4, uncertain: false, avoidN: true, voice: true, base: 'photo', pseudo: '', sbUrl: '', sbKey: '', radius: 45, center: HOME, over: [] };
 let S = DEF;
 try { S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('rcd-settings') || '{}')); } catch (e) {}
 const saveS = () => { try { localStorage.setItem('rcd-settings', JSON.stringify(S)); } catch (e) {} };
