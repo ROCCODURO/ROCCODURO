@@ -40,6 +40,8 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
 .row>*{flex:1}
 .small{font-size:13px;color:var(--mute)}
 #map{position:absolute;inset:0;background:#d9d6cf}
+/* routes IGN en gris clair sur la vue satellite : le rouge et l'orange restent réservés au statut des chemins */
+.hyb-routes{filter:grayscale(1) brightness(1.35) contrast(.9);opacity:.85}
 .leaflet-control-attribution{font-size:10px}
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">

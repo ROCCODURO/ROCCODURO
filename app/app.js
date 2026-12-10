@@ -100,7 +100,7 @@ const hybLayers = {};
 function drawHybrid() {
   for (const k in HYB) {
     const on = S.base === 'photo' && (S.hyb || { noms: true, routes: true })[k] !== false;
-    if (on && !hybLayers[k]) hybLayers[k] = L.tileLayer(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK, attribution: '© IGN', zIndex: 5 }).addTo(map);
+    if (on && !hybLayers[k]) hybLayers[k] = L.tileLayer(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK, attribution: '© IGN', zIndex: 5, className: 'hyb-' + k }).addTo(map);
     if (!on && hybLayers[k]) { map.removeLayer(hybLayers[k]); delete hybLayers[k]; }
   }
 }
