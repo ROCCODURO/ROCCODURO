@@ -433,12 +433,34 @@ const svUrl = (la, lo) => 'https://www.google.com/maps/@?api=1&map_action=pano&v
 // Avec une clé Google (gratuite pour l'intégration), Street View s'ouvre dans une bulle, sans quitter l'appli
 const GKEY = 'AIzaSyDXZsl6SJFnxOKgpdpkWSN63q34phJjSyk'; // clé publique de l'appli, limitée au site roccoduro.github.io et à Maps Embed API
 const gkey = () => GKEY || S.gkey || '';
+// Street View n'existe que sur les routes : on se place sur la route goudronnée la plus proche, tournée vers le point choisi
+const SVROADS = /^(primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|road)$/;
+function nearestRoad(la, lo, maxM) {
+  let best = null, bd = maxM || 400;
+  const cosl = Math.cos(la * Math.PI / 180), d = 0.006;
+  for (const k of keysFor(la - d, lo - d / cosl, la + d, lo + d / cosl)) {
+    const c = cells.get(k); if (!c) continue;
+    for (const id of c.ids) {
+      const w = ways.get(id); if (!w || !SVROADS.test(w.tags.highway || '')) continue;
+      for (let i = 0; i + 1 < w.geom.length; i++) {
+        const a = w.geom[i], b = w.geom[i + 1]; if (!a || !b) continue;
+        const ax = (a[1] - lo) * cosl, ay = a[0] - la, bx = (b[1] - lo) * cosl, by = b[0] - la, dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+        const u = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+        const px = ax + u * dx, py = ay + u * dy, dist = Math.hypot(px, py) * 111320;
+        if (dist < bd) { bd = dist; best = [la + py, lo + px / cosl, dist]; }
+      }
+    }
+  }
+  return best;
+}
 function streetView(la, lo, heading) {
   if (!gkey()) { window.open(svUrl(la, lo), '_blank', 'noopener'); return; }
+  const road = nearestRoad(la, lo);
+  if (road && road[2] > 8) { if (heading == null && road[2] > 15) heading = Core.bearing(road[0], road[1], la, lo); la = road[0]; lo = road[1]; }
   const src = 'https://www.google.com/maps/embed/v1/streetview?key=' + encodeURIComponent(gkey()) + '&location=' + la.toFixed(6) + ',' + lo.toFixed(6) + '&fov=90' + (heading != null ? '&heading=' + Math.round(heading) : '') + '&language=fr';
   let box = $('#svBox');
   if (!box) { box = document.createElement('div'); box.id = 'svBox'; document.body.appendChild(box); }
-  box.innerHTML = '<div class="svh"><b>Street View</b><a href="' + svUrl(la, lo) + '" target="_blank" rel="noopener">Ouvrir dans Maps</a><button id="svX" aria-label="Fermer">✕</button></div><iframe src="' + src + '" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>';
+  box.innerHTML = '<div class="svh"><b>Street View</b><a href="' + svUrl(la, lo) + '" target="_blank" rel="noopener">Ouvrir dans Maps</a><button id="svX" aria-label="Fermer">✕</button></div><iframe src="' + src + '" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe><div class="svn">Image noire = pas de Street View ici. Essaie un peu plus loin sur la route.</div>';
   box.classList.add('on');
   $('#svX').onclick = () => { box.classList.remove('on'); box.innerHTML = ''; };
 }
