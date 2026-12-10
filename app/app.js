@@ -9,7 +9,7 @@ const fmtD = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
 // ---------- Réglages ----------
-const DEF = { pref: 4, uncertain: false, voice: true, base: 'ign', pseudo: '', sbUrl: '', sbKey: '', radius: 45, center: HOME, over: [] };
+const DEF = { pref: 4, uncertain: false, voice: true, base: 'photo', pseudo: '', sbUrl: '', sbKey: '', radius: 45, center: HOME, over: [] };
 let S = DEF;
 try { S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('rcd-settings') || '{}')); } catch (e) {}
 const saveS = () => { try { localStorage.setItem('rcd-settings', JSON.stringify(S)); } catch (e) {} };
@@ -96,11 +96,30 @@ function setBase(k) {
   drawHybrid();
   const sb = document.getElementById('bSat'); if (sb) sb.classList.toggle('on', k === 'photo');
 }
+// Routes IGN converties en gris clair, pixel par pixel (fonctionne aussi sur iPhone)
+const GreyTiles = L.TileLayer.extend({
+  createTile(coords, done) {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const x = c.getContext('2d'); x.drawImage(img, 0, 0, 256, 256);
+        const d = x.getImageData(0, 0, 256, 256), a = d.data;
+        for (let i = 0; i < a.length; i += 4) { const g = Math.min(255, (a[i] * 0.3 + a[i + 1] * 0.59 + a[i + 2] * 0.11) * 1.25 + 30); a[i] = a[i + 1] = a[i + 2] = g; a[i + 3] *= 0.85; }
+        x.putImageData(d, 0, 0);
+      } catch (e) {}
+      done(null, c);
+    };
+    img.onerror = () => done(null, c);
+    img.src = this.getTileUrl(coords);
+    return c;
+  }
+});
 const hybLayers = {};
 function drawHybrid() {
   for (const k in HYB) {
     const on = S.base === 'photo' && (S.hyb || { noms: true, routes: true })[k] !== false;
-    if (on && !hybLayers[k]) hybLayers[k] = L.tileLayer(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK, attribution: '© IGN', zIndex: 5, className: 'hyb-' + k }).addTo(map);
+    if (on && !hybLayers[k]) hybLayers[k] = (k === 'routes' ? new GreyTiles(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, attribution: '© IGN', zIndex: 5 }) : L.tileLayer(HYB[k].url, { minZoom: 6, maxNativeZoom: 18, maxZoom: 19, crossOrigin: true, errorTileUrl: BLANK, attribution: '© IGN', zIndex: 5 })).addTo(map);
     if (!on && hybLayers[k]) { map.removeLayer(hybLayers[k]); delete hybLayers[k]; }
   }
 }
@@ -360,7 +379,7 @@ function drawPois(keys) {
       if (drawnP.has(key)) continue; drawnP.add(key);
       const P = POI[t];
       L.marker([la, lo], { keyboard: false, zIndexOffset: 500, icon: L.divIcon({ className: '', iconSize: [44, 44], iconAnchor: [22, 22], html: '<div style="width:44px;height:44px;border-radius:50%;background:' + P.c + ';border:3px solid #fff;display:grid;place-items:center;box-shadow:0 2px 8px #000a"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + P.svg + '</svg></div>' }) })
-        .on('click', ev => { L.DomEvent.stop(ev); openSheet('<h2>' + esc(name || P.n) + X + '</h2><p class="small">' + esc(P.n) + (kind === 'p' ? ' (police)' : '') + ' · donnée OpenStreetMap</p><button class="pri" id="poiGo" style="width:100%">Aller ici</button>'); $('#poiGo').onclick = () => { setPoint(R.pts.length - 1, { lat: la, lon: lo, label: name || P.n }); routePanel(); }; })
+        .on('click', ev => { L.DomEvent.stop(ev); openSheet('<h2>' + esc(name || P.n) + X + '</h2><p class="small">' + esc(P.n) + (kind === 'p' ? ' (police)' : '') + ' · donnée OpenStreetMap</p><button class="pri" id="poiGo" style="width:100%">Aller ici</button>'); $('#poiGo').onclick = () => { setDest({ lat: la, lon: lo, label: name || P.n }); }; })
         .addTo(poiLayers[t]);
     }
   }
@@ -414,9 +433,10 @@ function showWay(w, ll) {
     '<div class="bar2"><span style="width:' + a.p + '%;background:' + COL[a.st] + '"></span></div>' +
     (info ? '<p>' + esc(info) + '</p>' : '') + '<ul class="reasons">' + a.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' +
     '<p class="small">Le panneau sur place fait toujours foi (B0, B7b, arrêté municipal, propriété privée).</p>' +
-    '<div class="row"><button class="pri" id="wGo">Aller ici</button><button id="wRep">Signaler ici</button></div>' +
+    '<div class="row"><button class="pri" id="wGo">Aller ici</button><button id="wVia">Passer par ce chemin</button></div><div class="row" style="margin-top:8px"><button id="wRep">Signaler ici</button></div>' +
     '<p><a href="https://www.openstreetmap.org/way/' + w.id + '" target="_blank" rel="noopener">Voir ou corriger dans OpenStreetMap</a></p>');
-  $('#wGo').onclick = () => { setPoint(R.pts.length - 1, { lat: ll.lat, lon: ll.lng, label: w.tags.name || 'Point sur la carte' }); routePanel(); };
+  $('#wGo').onclick = () => { setDest({ lat: ll.lat, lon: ll.lng, label: w.tags.name || 'Point sur la carte' }); };
+  $('#wVia').onclick = () => { addVia({ lat: ll.lat, lon: ll.lng, label: w.tags.name || 'Chemin choisi' }); };
   $('#wRep').onclick = () => reportForm(ll.lat, ll.lng);
 }
 
@@ -453,9 +473,9 @@ function placeMenu(la, lo, label) {
   tempMk = L.circleMarker([la, lo], { radius: 9, color: '#111', weight: 3, fillColor: '#def503', fillOpacity: 1 }).addTo(map);
   openSheet('<h2>' + esc(label || 'Ce point') + X + '</h2><div class="row"><button class="pri" id="pGo">Aller ici</button><button id="pFrom">Partir d\'ici</button></div><div class="row" style="margin-top:8px"><button id="pVia">Ajouter comme étape</button><button id="pRep">Signaler ici</button></div>');
   const p = { lat: la, lon: lo, label: label || 'Point sur la carte' };
-  $('#pGo').onclick = () => { setPoint(R.pts.length - 1, p); routePanel(); };
-  $('#pFrom').onclick = () => { setPoint(0, p); routePanel(); };
-  $('#pVia').onclick = () => { R.pts.splice(R.pts.length - 1, 0, p); drawPoints(); routePanel(); };
+  $('#pGo').onclick = () => setDest(p);
+  $('#pFrom').onclick = () => { setPoint(0, p); autoRoute(); };
+  $('#pVia').onclick = () => addVia(p);
   $('#pRep').onclick = () => reportForm(la, lo);
 }
 
@@ -494,7 +514,7 @@ $('#bLocate').onclick = async () => {
 map.on('dragstart', () => { follow = false; $('#bLocate').classList.remove('on'); });
 
 // ---------- Itinéraire ----------
-const R = { pts: [{ gps: true, label: 'Ma position' }, null], res: null, graph: null, graphKeys: '' };
+const R = { pts: [{ gps: true, label: 'Ma position' }, null], res: null, graph: null, graphKeys: '', avoid: new Set() };
 let pick = null; // {kind:'pt', i} | {kind:'report'}
 let graphCache = null;
 function setPoint(i, p) { R.pts[i] = p; drawPoints(); }
@@ -512,9 +532,23 @@ function mapPick(ll) {
   const p = pick; pick = null;
   if (!p) return;
   if (p.kind === 'report') { reportForm(ll.lat, ll.lng); return; }
-  setPoint(p.i, { lat: ll.lat, lon: ll.lng, label: 'Point sur la carte' });
-  routePanel();
+  if (p.kind === 'via') { addVia({ lat: ll.lat, lon: ll.lng, label: 'Chemin choisi' }); return; }
+  if (p.i === R.pts.length - 1) setDest({ lat: ll.lat, lon: ll.lng, label: 'Point sur la carte' });
+  else { setPoint(p.i, { lat: ll.lat, lon: ll.lng, label: 'Point sur la carte' }); autoRoute(); }
 }
+// Dès que le départ et l'arrivée sont connus, l'itinéraire se calcule tout seul
+function autoRoute() { if (R.pts[0] && R.pts[R.pts.length - 1]) computeRoute(); else routePanel(); }
+function setDest(p) { R.avoid.clear(); setPoint(R.pts.length - 1, p); autoRoute(); }
+function addVia(p) {
+  // insère l'étape au bon endroit le long du trajet actuel
+  let at = R.pts.length - 1;
+  if (R.res && !R.res.error && R.ptsResolved && R.ptsResolved.length === R.pts.length) {
+    const near = nearestIdx(R.res.coords, p.lat, p.lon); const wa = wpAlongs(R.res, R.ptsResolved);
+    const along = R.res.cum[near]; at = 1; while (at < R.pts.length - 1 && wa[at - 1] < along) at++;
+  }
+  R.pts.splice(at, 0, p); drawPoints(); autoRoute();
+}
+function nearestIdx(coords, la, lo) { let b = 0, bd = Infinity; for (let j = 0; j < coords.length; j++) { const d = (coords[j][0] - la) ** 2 + ((coords[j][1] - lo) * 0.66) ** 2; if (d < bd) { bd = d; b = j; } } return b; }
 function routePanel() {
   if (tempMk) { map.removeLayer(tempMk); tempMk = null; }
   const n = R.pts.length;
@@ -532,6 +566,7 @@ function routePanel() {
       '<div class="mix"><span style="width:' + sh.vert / L0 * 100 + '%;background:#1f9d49"></span><span style="width:' + sh.orange / L0 * 100 + '%;background:#f08c00"></span><span style="width:' + sh.route / L0 * 100 + '%;background:#0060de"></span><span style="width:' + sh.rouge / L0 * 100 + '%;background:#d6332a"></span></div>' +
       '<div class="small">Le tracé suit ces couleurs : bleu = route, vert = chemin probablement autorisé, orange = incertain, rouge = probablement interdit</div>' +
       routeNote(r) +
+      (R.avoid.size ? '<p class="small">' + R.avoid.size + ' tronçon(s) évité(s) · <a href="#" id="rUnav">tout rétablir</a></p>' : '') +
       '<button class="pri" id="rNav" style="width:100%;margin-top:12px;min-height:56px;font-size:19px">Démarrer le guidage</button>' +
       '<div class="row" style="margin-top:8px"><button id="rSave">' + (R.savedId ? 'Enregistré ✓' : 'Enregistrer') + '</button><button id="rGpx">GPX</button><button id="rOff">Hors ligne</button></div>';
   } else if (R.res && R.res.error) res = '<p class="err">' + esc(R.res.error) + '</p>';
@@ -548,14 +583,15 @@ function routePanel() {
   $('#rUnc').onchange = e => { S.uncertain = e.target.checked; saveS(); graphCache = null; };
   $('#rAvN').onchange = e => { S.avoidN = e.target.checked; saveS(); graphCache = null; };
   document.querySelectorAll('[data-map]').forEach(b => b.onclick = () => { pick = { kind: 'pt', i: +b.dataset.map }; $('#sheet').classList.remove('open'); toast('Touche la carte pour placer le point', 4000); });
-  document.querySelectorAll('[data-gps]').forEach(b => b.onclick = () => { setPoint(0, { gps: true, label: 'Ma position' }); routePanel(); });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { R.pts.splice(+b.dataset.del, 1); drawPoints(); routePanel(); });
-  const sw = $('[data-swap]'); if (sw) sw.onclick = () => { R.pts.reverse(); if (!R.pts[R.pts.length - 1] || R.pts[R.pts.length - 1].gps) { /* GPS ne peut être qu'au départ */ R.pts[R.pts.length - 1] = null; } drawPoints(); routePanel(); };
+  document.querySelectorAll('[data-gps]').forEach(b => b.onclick = () => { setPoint(0, { gps: true, label: 'Ma position' }); autoRoute(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { R.pts.splice(+b.dataset.del, 1); drawPoints(); autoRoute(); });
+  const sw = $('[data-swap]'); if (sw) sw.onclick = () => { R.pts.reverse(); if (!R.pts[R.pts.length - 1] || R.pts[R.pts.length - 1].gps) { /* GPS ne peut être qu'au départ */ R.pts[R.pts.length - 1] = null; } drawPoints(); autoRoute(); };
   $('#rAdd').onclick = () => { R.pts.splice(R.pts.length - 1, 0, null); routePanel(); };
   $('#rGo').onclick = computeRoute;
   const op = document.querySelector('.opts'); op.ontoggle = () => { R.optsOpen = op.open; };
   const nv = $('#rNav'); if (nv) nv.onclick = startNav;
   const gx = $('#rGpx'); if (gx) gx.onclick = () => exportGpx();
+  const un = $('#rUnav'); if (un) un.onclick = ev => { ev.preventDefault(); R.avoid.clear(); computeRoute(); };
   const sv = $('#rSave'); if (sv) sv.onclick = () => { if (!R.savedId) saveForm(); };
   $('#rSaved').onclick = savedPanel;
   const of = $('#rOff'); if (of) of.onclick = prepRouteOffline;
@@ -583,12 +619,12 @@ async function graphFor(pts, level) {
     hideToast();
     if (r.fail) throw new Error(navigator.onLine ? (lastLoadError || 'Chargement impossible') + ' : les chemins de cette zone n\'ont pas pu être chargés. Réessaie dans une minute (le serveur public OpenStreetMap est parfois saturé).' : 'Hors ligne : cette zone n\'a pas été téléchargée.');
   }
-  const sig = keys.join(',') + '|' + S.pref + S.uncertain + !!S.avoidN + level + '|' + reports.length;
+  const sig = keys.join(',') + '|' + S.pref + S.uncertain + !!S.avoidN + level + '|' + reports.length + '|' + [...R.avoid].join(',');
   if (graphCache && graphCache.sig === sig) return graphCache.g;
   const ids = new Set(); const bars = new Map();
   for (const k of keys) { const c = cells.get(k); if (!c) continue; c.ids.forEach(i => ids.add(i)); c.bids.forEach(i => { const b = barriers.get(i); if (b) bars.set(i, b.tags); }); }
   const list = []; for (const i of ids) list.push(ways.get(i));
-  const g = Core.buildGraph(list, bars, reports, { pref: S.pref, uncertain: S.uncertain, level, avoidN: !!S.avoidN });
+  const g = Core.buildGraph(list, bars, reports, { pref: S.pref, uncertain: S.uncertain, level, avoidN: !!S.avoidN, avoidWays: R.avoid });
   graphCache = { sig, g };
   return g;
 }
@@ -628,7 +664,7 @@ function drawRoute() {
   L.polyline(r.coords, { color: '#fff', weight: 12, opacity: 1, interactive: false }).addTo(routeLayer);
   const seg = r.seg || '';
   let cur = [r.coords[0]], ch = seg[1] || 'R';
-  const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: 7, opacity: 1, interactive: false, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).addTo(routeLayer); };
+  const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: 7, opacity: 1, interactive: !NAV.on, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); segmentMenu(ev.latlng); }).addTo(routeLayer); };
   for (let j = 1; j < r.coords.length; j++) {
     const c = seg[j] || 'R';
     if (c !== ch) { flush(); cur = [r.coords[j - 1]]; ch = c; }
@@ -636,6 +672,22 @@ function drawRoute() {
   }
   flush();
   for (const gp of r.gaps || []) L.polyline(gp, { color: '#0060de', weight: 3, dashArray: '2 8', interactive: false }).addTo(routeLayer);
+}
+// Appui sur un tronçon de l'itinéraire : l'éviter pour trouver un autre passage
+function segmentMenu(ll) {
+  const r = R.res; if (!r || r.error) return;
+  const j = Math.max(1, nearestIdx(r.coords, ll.lat, ll.lng));
+  const wid = r.ways && (r.ways[j] || r.ways[j + 1]);
+  const ch = (r.seg || '')[j] || 'R';
+  const nom = { R: 'Route', v: 'Chemin probablement autorisé', o: 'Chemin incertain', r: 'Voie probablement interdite' }[ch];
+  const w = wid && ways.get(wid);
+  openSheet('<h2>' + esc(nom) + X + '</h2>' + (w && w.tags.name ? '<p>' + esc(w.tags.name) + '</p>' : '') +
+    '<p class="small">Tu préfères passer ailleurs ? L\'itinéraire est recalculé sans ce tronçon.</p>' +
+    '<button class="pri" id="sgAvoid" style="width:100%"' + (wid ? '' : ' disabled') + '>Éviter ce tronçon</button>' +
+    '<button id="sgVia" style="width:100%;margin-top:8px">Choisir un chemin à la place (toucher la carte)</button>' +
+    (wid ? '' : '<p class="small">Recalcule l\'itinéraire pour pouvoir éviter un tronçon.</p>'));
+  $('#sgAvoid').onclick = () => { R.avoid.add(wid); computeRoute(); };
+  $('#sgVia').onclick = () => { R.avoid.add(wid); pick = { kind: 'via' }; $('#sheet').classList.remove('open'); toast('Touche le chemin par lequel tu veux passer', 4000); };
 }
 function routeNote(r) {
   if (!r || r.error) return '';
@@ -666,7 +718,7 @@ async function saveRoute(name, auto) {
   const rec = {
     id: R.savedId || uid(), name: name || defaultName(), created_at: new Date().toISOString(), auto: !!auto,
     pts: R.ptsResolved, labels: R.pts.map(p => p ? (p.gps ? 'Ma position au départ' : p.label) : ''),
-    res: { coords: r.coords.map(c => [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6]), cum: r.cum, seg: r.seg, share: r.share, length: r.length, instructions: r.instructions, level: r.level, gaps: r.gaps, maxSnap: r.maxSnap }
+    res: { coords: r.coords.map(c => [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6]), cum: r.cum, seg: r.seg, ways: r.ways, share: r.share, length: r.length, instructions: r.instructions, level: r.level, gaps: r.gaps, maxSnap: r.maxSnap }
   };
   await idb('routes', 'readwrite', st => st.put(rec));
   R.savedId = rec.id;

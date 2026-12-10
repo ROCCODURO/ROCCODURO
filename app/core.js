@@ -116,6 +116,7 @@
     for (const w of ways) {
       const a = applyReports(w, rep);
       wayInfo.set(w.id, a);
+      if (opts.avoidWays && opts.avoidWays.has(w.id)) continue; // tronçon écarté par l'utilisateur
       const level = opts.level || 0;
       if (a.st === 'rouge' && (level < 2 || a.kind === 'foot')) continue;
       if (a.st === 'orange' && !opts.uncertain && level < 1) continue;
