@@ -9,9 +9,13 @@ on:
     branches: [main]
     paths: ['mobile/ios/**', 'mobile/capacitor.config.json', '.github/workflows/ios.yml']
 
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
 jobs:
   testflight:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     defaults:
       run:
