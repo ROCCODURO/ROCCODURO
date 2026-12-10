@@ -534,7 +534,7 @@ function placeMenu(la, lo, label) {
 
 // ---------- Mes endroits (spots enregistrés sur ce téléphone) ----------
 const PTYPES = {
-  spot: { l: 'Spot enduro', c: '#def503', i: '<path d="M4 20 10 9l4 6 2-3 4 8z"/>' },
+  spot: { l: 'Spot enduro', c: '#def503', i: '<circle cx="5.6" cy="17.6" r="3.4" stroke-width="2.4"/><circle cx="18.2" cy="10" r="3.4" stroke-width="2.4"/><path d="M5.6 17.6 9.6 14.6h3.2l2.6-4.4 1-3.6-3.4.4-4.6 3.8-6.2.6 1.6 1.4 3.2-.2z" fill="currentColor" stroke-width="1"/><path d="M18.2 10 15.8 5.2M14.6 4.6l2.4-.8M14.2 6l5.8-.8" stroke-width="1.8"/><circle cx="10.4" cy="3.2" r="2" fill="currentColor" stroke="none"/><path d="M10.6 5.6 9 9.8l2.6 1.4-.6 2.6M10.8 6.4l3.8-1.8" stroke-width="2.2"/>' }, // moto cross en wheeling
   vue: { l: 'Point de vue', c: '#5bc0ff', i: '<circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/>' },
   depart: { l: 'Départ / parking', c: '#0060de', i: '<path d="M7 20V4h6a4 4 0 0 1 0 8H7"/>' },
   pause: { l: 'Pause / resto', c: '#f08c00', i: '<path d="M6 3v8a3 3 0 0 0 6 0V3M9 3v18M17 3c-2 2-2 6 0 8v10"/>' },
@@ -548,7 +548,7 @@ function drawPlaces() {
   if (S.showPlaces === false) return;
   for (const pl of places) {
     const t = PTYPES[pl.type] || PTYPES.autre;
-    L.marker([pl.lat, pl.lon], { zIndexOffset: 700, icon: L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 46], html: '<svg width="40" height="48" viewBox="0 0 40 48"><path d="M20 47C20 47 4 30 4 18a16 16 0 0 1 32 0c0 12-16 29-16 29z" fill="#0b1630" stroke="' + t.c + '" stroke-width="3"/><g transform="translate(8 6)" fill="none" stroke="' + t.c + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + t.i + '</g></svg>' }) })
+    L.marker([pl.lat, pl.lon], { zIndexOffset: 700, icon: L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 46], html: '<svg width="40" height="48" viewBox="0 0 40 48"><path d="M20 47C20 47 4 30 4 18a16 16 0 0 1 32 0c0 12-16 29-16 29z" fill="#0b1630" stroke="' + t.c + '" stroke-width="3"/><g transform="translate(8 6)" fill="none" color="' + t.c + '" stroke="' + t.c + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + t.i + '</g></svg>' }) })
       .on('click', ev => { L.DomEvent.stop(ev); showPlace(pl); }).addTo(placeLayer);
   }
 }
