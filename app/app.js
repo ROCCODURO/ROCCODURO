@@ -35,12 +35,13 @@ const X = '<button data-close aria-label="Fermer"><svg class="i" viewBox="0 0 24
 let dbp;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('roccoduro', 2);
+    const r = indexedDB.open('roccoduro', 3);
     r.onupgradeneeded = () => {
       const d = r.result, has = n => d.objectStoreNames.contains(n);
       if (!has('cells')) d.createObjectStore('cells');
       if (!has('reports')) d.createObjectStore('reports', { keyPath: 'id' });
       if (!has('routes')) d.createObjectStore('routes', { keyPath: 'id' });
+      if (!has('places')) d.createObjectStore('places', { keyPath: 'id' });
     };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
@@ -497,6 +498,9 @@ async function geocode(v) {
   for (const base of ['https://data.geopf.fr/geocodage/search', 'https://api-adresse.data.gouv.fr/search/']) {
     try { const r = await fetch(base + qs); if (r.ok) { feats = (await r.json()).features || []; break; } } catch (e) {}
   }
+  const nv = v.toLowerCase();
+  const mine = places.filter(pl => (pl.name + ' ' + (PTYPES[pl.type] || {}).l).toLowerCase().includes(nv)).slice(0, 4);
+  feats = mine.map(pl => ({ properties: { label: '★ ' + pl.name, context: (PTYPES[pl.type] || PTYPES.autre).l + ' · mes endroits' }, geometry: { coordinates: [pl.lon, pl.lat] }, place: pl })).concat(feats);
   const box = $('#results');
   box.innerHTML = feats.length ? feats.map((f, i) => '<button data-i="' + i + '">' + esc(f.properties.label) + '<br><span class="small">' + esc(f.properties.context || '') + '</span></button>').join('') : '<div style="padding:12px" class="small">' + (navigator.onLine ? 'Aucun résultat' : 'Recherche indisponible hors ligne') + '</div>';
   box.style.display = 'block';
@@ -504,7 +508,7 @@ async function geocode(v) {
     const f = feats[+b.dataset.i], [lo, la] = f.geometry.coordinates;
     box.style.display = 'none'; $('#q').blur();
     map.setView([la, lo], 15);
-    placeMenu(la, lo, f.properties.label);
+    if (f.place) showPlace(f.place); else placeMenu(la, lo, f.properties.label);
   });
 }
 map.on('click', ev => { $('#results').style.display = 'none'; if (pick) mapPick(ev.latlng); });
@@ -516,12 +520,78 @@ let tempMk;
 function placeMenu(la, lo, label) {
   if (tempMk) map.removeLayer(tempMk);
   tempMk = L.circleMarker([la, lo], { radius: 9, color: '#111', weight: 3, fillColor: '#def503', fillOpacity: 1 }).addTo(map);
-  openSheet('<h2>' + esc(label || 'Ce point') + X + '</h2><div class="row"><button class="pri" id="pGo">Aller ici</button><button id="pFrom">Partir d\'ici</button></div><div class="row" style="margin-top:8px"><button id="pVia">Ajouter comme étape</button><button id="pRep">Signaler ici</button></div><div class="row" style="margin-top:8px">' + svBtn(la, lo) + '</div>');
+  openSheet('<h2>' + esc(label || 'Ce point') + X + '</h2><div class="row"><button class="pri" id="pGo">Aller ici</button><button id="pFrom">Partir d\'ici</button></div><div class="row" style="margin-top:8px"><button id="pVia">Ajouter comme étape</button><button id="pRep">Signaler ici</button></div><div class="row" style="margin-top:8px"><button id="pSave" class="blue">★ Enregistrer l\'endroit</button>' + svBtn(la, lo) + '</div>');
   const p = { lat: la, lon: lo, label: label || 'Point sur la carte' };
+  $('#pSave').onclick = () => placeForm({ lat: la, lon: lo, name: label || '' });
   $('#pGo').onclick = () => setDest(p);
   $('#pFrom').onclick = () => { setPoint(0, p); autoRoute(); };
   $('#pVia').onclick = () => addVia(p);
   $('#pRep').onclick = () => reportForm(la, lo);
+}
+
+// ---------- Mes endroits (spots enregistrés sur ce téléphone) ----------
+const PTYPES = {
+  spot: { l: 'Spot enduro', c: '#def503', i: '<path d="M4 20 10 9l4 6 2-3 4 8z"/>' },
+  vue: { l: 'Point de vue', c: '#5bc0ff', i: '<circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/>' },
+  depart: { l: 'Départ / parking', c: '#0060de', i: '<path d="M7 20V4h6a4 4 0 0 1 0 8H7"/>' },
+  pause: { l: 'Pause / resto', c: '#f08c00', i: '<path d="M6 3v8a3 3 0 0 0 6 0V3M9 3v18M17 3c-2 2-2 6 0 8v10"/>' },
+  autre: { l: 'Autre', c: '#b38cff', i: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z"/>' }
+};
+let places = [];
+const placeLayer = L.layerGroup().addTo(map);
+async function loadPlaces() { places = (await idb('places', 'readonly', st => st.getAll())) || []; drawPlaces(); }
+function drawPlaces() {
+  placeLayer.clearLayers();
+  if (S.showPlaces === false) return;
+  for (const pl of places) {
+    const t = PTYPES[pl.type] || PTYPES.autre;
+    L.marker([pl.lat, pl.lon], { zIndexOffset: 700, icon: L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 46], html: '<svg width="40" height="48" viewBox="0 0 40 48"><path d="M20 47C20 47 4 30 4 18a16 16 0 0 1 32 0c0 12-16 29-16 29z" fill="#0b1630" stroke="' + t.c + '" stroke-width="3"/><g transform="translate(8 6)" fill="none" stroke="' + t.c + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + t.i + '</g></svg>' }) })
+      .on('click', ev => { L.DomEvent.stop(ev); showPlace(pl); }).addTo(placeLayer);
+  }
+}
+function placeForm(pl) {
+  let type = pl.type || 'spot';
+  openSheet('<h2>' + (pl.id ? 'Modifier l\'endroit' : 'Enregistrer l\'endroit') + X + '</h2>' +
+    '<label for="plN">Nom</label><input type="text" id="plN" maxlength="50" value="' + esc(pl.name || '') + '" placeholder="Ex. Butte de sable, gué du moulin…">' +
+    '<label>Type</label><div class="chips2">' + Object.entries(PTYPES).map(([k, t]) => '<button data-pt="' + k + '"' + (k === type ? ' class="sel"' : '') + '>' + esc(t.l) + '</button>').join('') + '</div>' +
+    '<label for="plC">Note (optionnel)</label><textarea id="plC" maxlength="300" placeholder="Terrain, accès, conseils…">' + esc(pl.note || '') + '</textarea>' +
+    '<button class="pri" id="plOk" style="width:100%;margin-top:12px">Enregistrer</button>');
+  document.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { type = b.dataset.pt; document.querySelectorAll('[data-pt]').forEach(x => x.classList.toggle('sel', x === b)); });
+  $('#plOk').onclick = async () => {
+    const name = $('#plN').value.trim() || (PTYPES[type] || PTYPES.autre).l;
+    const rec = { id: pl.id || uid(), lat: +(+pl.lat).toFixed(6), lon: +(+pl.lon).toFixed(6), name, type, note: $('#plC').value.trim().slice(0, 300), created_at: pl.created_at || new Date().toISOString() };
+    await idb('places', 'readwrite', st => st.put(rec));
+    places = places.filter(x => x.id !== rec.id).concat(rec); drawPlaces();
+    if (tempMk) { map.removeLayer(tempMk); tempMk = null; }
+    closeSheet(); toast('Endroit enregistré : ' + name);
+  };
+}
+function showPlace(pl) {
+  const t = PTYPES[pl.type] || PTYPES.autre;
+  openSheet('<h2>' + esc(pl.name) + X + '</h2><p class="small">' + esc(t.l) + ' · enregistré le ' + new Date(pl.created_at).toLocaleDateString('fr-FR') + '</p>' + (pl.note ? '<p>' + esc(pl.note) + '</p>' : '') +
+    '<button class="pri" id="plGo" style="width:100%">Aller ici</button>' +
+    '<div class="row" style="margin-top:8px"><button id="plFrom">Partir d\'ici</button><button id="plVia">Ajouter comme étape</button></div>' +
+    '<div class="row" style="margin-top:8px"><button id="plEdit">Modifier</button>' + svBtn(pl.lat, pl.lon) + '</div>' +
+    '<button class="danger" id="plDel" style="width:100%;margin-top:8px">Supprimer cet endroit</button>');
+  const p = { lat: pl.lat, lon: pl.lon, label: pl.name };
+  $('#plGo').onclick = () => { if (!R.pts[0]) R.pts[0] = { gps: true, label: 'Ma position' }; setDest(p); };
+  $('#plFrom').onclick = () => { setPoint(0, p); autoRoute(); };
+  $('#plVia').onclick = () => addVia(p);
+  $('#plEdit').onclick = () => placeForm(pl);
+  $('#plDel').onclick = async () => {
+    const b = $('#plDel'); if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Confirmer la suppression'; return; }
+    await idb('places', 'readwrite', st => st.delete(pl.id)); places = places.filter(x => x.id !== pl.id); drawPlaces(); closeSheet(); toast('Endroit supprimé');
+  };
+}
+function placesPanel() {
+  const list = places.slice().sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+  openSheet('<h2>Mes endroits' + X + '</h2>' + (list.length ? list.map(pl => {
+    const t = PTYPES[pl.type] || PTYPES.autre;
+    return '<div class="saved"><button class="sv-open" data-pl="' + esc(pl.id) + '"><b>' + esc(pl.name) + '</b><span class="small">' + esc(t.l) + '</span></button><button class="pri" data-plgo="' + esc(pl.id) + '">Y aller</button><span></span></div>';
+  }).join('') : '<p class="small">Aucun endroit pour l\'instant. Fais un appui long sur la carte, puis « Enregistrer l\'endroit ».</p>'));
+  const by = id => places.find(x => x.id === id);
+  document.querySelectorAll('[data-pl]').forEach(b => b.onclick = () => { const pl = by(b.dataset.pl); map.setView([pl.lat, pl.lon], 15); showPlace(pl); });
+  document.querySelectorAll('[data-plgo]').forEach(b => b.onclick = () => { const pl = by(b.dataset.plgo); if (!R.pts[0]) R.pts[0] = { gps: true, label: 'Ma position' }; setDest({ lat: pl.lat, lon: pl.lon, label: pl.name }); });
 }
 
 // ---------- Position GPS ----------
@@ -614,9 +684,9 @@ function routePanel() {
       routeNote(r) +
       (R.avoid.size ? '<p class="small">' + R.avoid.size + ' tronçon(s) évité(s) · <a href="#" id="rUnav">tout rétablir</a></p>' : '') +
       '<button class="pri" id="rNav" style="width:100%;margin-top:12px;min-height:56px;font-size:19px">Démarrer le guidage</button>' +
-      '<div class="row" style="margin-top:8px"><button id="rSave">' + (R.savedId ? 'Enregistré ✓' : 'Enregistrer') + '</button><button id="rGpx">GPX</button><button id="rOff">Hors ligne</button></div>';
+      '<div class="row" style="margin-top:8px"><button id="rSave" class="blue">' + (R.savedId ? 'Sauvegardé ✓' : 'Sauvegarder l\'itinéraire') + '</button><button id="rGpx">GPX</button><button id="rOff">Hors ligne</button></div>';
   } else if (R.res && R.res.error) res = '<p class="err">' + esc(R.res.error) + '</p>';
-  openSheet('<h2>Itinéraire' + X + '</h2><button class="ghost" id="rSaved" style="width:100%;margin-bottom:10px">Mes itinéraires</button>' + rows +
+  openSheet('<h2>Itinéraire' + X + '</h2><div class="row" style="margin-bottom:10px"><button class="ghost" id="rSaved">Mes itinéraires</button><button class="ghost" id="rPlaces">★ Mes endroits</button></div>' + rows +
     '<label for="rPref">Priorité aux chemins : <b id="rPrefL"></b></label><input type="range" id="rPref" min="1" max="5" step="1" value="' + S.pref + '">' +
     '<details class="opts"' + (R.optsOpen ? ' open' : '') + '><summary>Options : étapes, nationales…</summary>' +
     '<button class="ghost" id="rAdd" style="width:100%;margin:4px 0 6px">+ Ajouter une étape</button>' +
@@ -641,6 +711,7 @@ function routePanel() {
   const un = $('#rUnav'); if (un) un.onclick = ev => { ev.preventDefault(); R.avoid.clear(); computeRoute(); };
   const sv = $('#rSave'); if (sv) sv.onclick = () => { if (!R.savedId) saveForm(); };
   $('#rSaved').onclick = savedPanel;
+  $('#rPlaces').onclick = placesPanel;
   const of = $('#rOff'); if (of) of.onclick = prepRouteOffline;
 }
 $('#bRoute').onclick = routePanel;
@@ -809,9 +880,9 @@ async function savedPanel() {
   $('#svBack').onclick = routePanel;
 }
 function saveForm() {
-  openSheet('<h2>Enregistrer l\'itinéraire' + X + '</h2><label for="svN">Nom</label><input type="text" id="svN" maxlength="60" value="' + esc(defaultName()) + '">' +
+  openSheet('<h2>Sauvegarder l\'itinéraire' + X + '</h2><label for="svN">Nom de l\'itinéraire</label><input type="text" id="svN" maxlength="60" value="' + esc(defaultName()) + '">' +
     '<button class="pri" id="svOk" style="width:100%;margin-top:12px">Enregistrer</button>');
-  $('#svOk').onclick = async () => { await saveRoute($('#svN').value.trim(), false); toast('Itinéraire enregistré'); routePanel(); };
+  $('#svOk').onclick = async () => { await saveRoute($('#svN').value.trim(), false); toast('Itinéraire sauvegardé : retrouve-le dans « Mes itinéraires »', 3500); routePanel(); };
 }
 async function shareFile(f) {
   try { if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: f.name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
@@ -1249,6 +1320,7 @@ $('#bLayers').onclick = () => {
     '<hr><p><b>Sur la vue satellite</b></p>' +
     Object.entries(HYB).map(([k, h]) => '<div class="toggle"><span>' + esc(h.n) + '</span><input type="checkbox" data-h="' + k + '"' + ((S.hyb || {})[k] !== false ? ' checked' : '') + '></div>').join('') +
     '<hr><p><b>Points utiles</b></p>' +
+    '<div class="toggle"><span>Mes endroits (spots enregistrés)</span><input type="checkbox" id="tgP"' + (S.showPlaces !== false ? ' checked' : '') + '></div>' +
     '<div class="toggle"><span>Stations-service</span><input type="checkbox" id="tgF"' + (S.poiFuel ? ' checked' : '') + '></div>' +
     '<div class="toggle"><span>Gendarmeries et police</span><input type="checkbox" id="tgG"' + (S.poiPolice ? ' checked' : '') + '></div>' +
     '<p class="small">Disponibles dans les départements téléchargés.</p>' +
@@ -1258,6 +1330,7 @@ $('#bLayers').onclick = () => {
   document.querySelectorAll('[data-o]').forEach(c => c.onchange = () => setOver(c.dataset.o, c.checked));
   document.querySelectorAll('[data-h]').forEach(c => c.onchange = () => { S.hyb = Object.assign({}, S.hyb, { [c.dataset.h]: c.checked }); saveS(); drawHybrid(); });
   $('#tgF').onchange = e => { S.poiFuel = e.target.checked; saveS(); syncFuelBtn(); drawPois(visibleKeys()); };
+  $('#tgP').onchange = e => { S.showPlaces = e.target.checked; saveS(); drawPlaces(); };
   $('#tgU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#tgG').onchange = e => { S.poiPolice = e.target.checked; saveS(); drawPois(visibleKeys()); };
 };
@@ -1345,6 +1418,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 if (navigator.onLine) checkAppUpdate();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && !NAV.on) checkAppUpdate(); });
 loadReports().then(() => syncReports());
+loadPlaces();
 checkDepUpdates();
 if (!S.profile) setTimeout(() => profilePanel(true), 1500); // une seule fois : le profil reste ensuite sur le téléphone
 setInterval(() => syncReports(), 5 * 60 * 1000);
