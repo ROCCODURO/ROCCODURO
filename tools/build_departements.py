@@ -9,13 +9,15 @@ import argparse, json, math, os, re, sys, time, urllib.request, gzip
 from datetime import date
 
 import osmium
-from shapely.geometry import shape, box
+from shapely.geometry import shape, box, Polygon, Point
+from shapely.strtree import STRtree
 
 DLAT, DLON = 0.08, 0.12  # doit correspondre à app.js
 GEOFABRIK = 'https://download.geofabrik.de/europe/france/{}-latest.osm.pbf'
 DEPS_GEOJSON = 'https://raw.githubusercontent.com/gregoiredavid/france-geojson/master/departements-version-simplifiee.geojson'
 HW = {'track', 'path', 'bridleway', 'unclassified', 'residential', 'living_street', 'service', 'road',
       'tertiary', 'tertiary_link', 'secondary', 'secondary_link', 'primary', 'primary_link'}
+URBAN = {'residential', 'commercial', 'industrial', 'retail'}
 SKIP_SERVICE = {'driveway', 'parking_aisle', 'drive-through', 'emergency_access'}
 KEEP = re.compile(r'^(highway|tracktype|surface|smoothness|access|motor_vehicle|motorcycle|vehicle|motorcar|oneway|name|ref|service|barrier|locked|.*:conditional)$')
 REGIONS = {
@@ -61,10 +63,10 @@ def download(url, dest):
 
 
 class Collector(osmium.SimpleHandler):
-    def __init__(self, bounds, ways, barriers, pois):
+    def __init__(self, bounds, ways, barriers, pois, urban):
         super().__init__()
         self.s, self.w, self.n, self.e = bounds
-        self.ways, self.barriers, self.pois = ways, barriers, pois
+        self.ways, self.barriers, self.pois, self.urban = ways, barriers, pois, urban
 
     def poi(self, key, tags, lat, lon):
         am = tags.get('amenity')
@@ -93,6 +95,10 @@ class Collector(osmium.SimpleHandler):
             la = sum(nr.location.lat for nr in w.nodes if nr.location.valid()) / len(w.nodes)
             lo = sum(nr.location.lon for nr in w.nodes if nr.location.valid()) / len(w.nodes)
             self.poi(('w', w.id), w.tags, la, lo)
+        if w.tags.get('landuse') in URBAN and w.is_closed() and len(w.nodes) >= 4 and w.id not in self.urban:
+            pts = [(nr.location.lon, nr.location.lat) for nr in w.nodes if nr.location.valid()]
+            if len(pts) >= 4 and any(self.inside(la, lo) for lo, la in pts):
+                self.urban[w.id] = pts
         hw = w.tags.get('highway')
         if hw not in HW or w.id in self.ways:
             return
@@ -159,11 +165,31 @@ def main():
     pbfs = a.pbf or [download(GEOFABRIK.format(r), os.path.join(a.cache, r + '.osm.pbf')) for r in regions]
     print('Régions :', ', '.join(regions) if not a.pbf else 'fichiers locaux', flush=True)
 
-    ways, barriers, pois = {}, {}, {}
+    ways, barriers, pois, urban = {}, {}, {}, {}
     for p in pbfs:
         t0 = time.time()
-        Collector(bounds, ways, barriers, pois).apply_file(p, locations=True, idx='flex_mem')
+        Collector(bounds, ways, barriers, pois, urban).apply_file(p, locations=True, idx='flex_mem')
         print(f'  {os.path.basename(p)} : {len(ways)} voies, {len(barriers)} barrières ({time.time() - t0:.0f} s)', flush=True)
+
+    # voies en ville (zone d'habitation, commerciale ou industrielle) : masquées par défaut dans l'appli
+    polys = []
+    for pts in urban.values():
+        try:
+            g = Polygon(pts)
+            if not g.is_valid:
+                g = g.buffer(0)
+            if not g.is_empty:
+                polys.append(g)
+        except Exception:
+            pass
+    if polys:
+        tree = STRtree(polys)
+        n_u = 0
+        for wid, (tags, refs, coords) in ways.items():
+            la, lo = coords[len(coords) // 2]
+            if len(tree.query(Point(lo, la), predicate='intersects')):
+                tags['_u'] = 1; n_u += 1
+        print(f'Voies en ville : {n_u} sur {len(ways)} ({len(polys)} zones urbaines)', flush=True)
 
     # index des voies par case
     by_cell = {}

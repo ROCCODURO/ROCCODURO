@@ -301,6 +301,8 @@ const COL = { vert: '#1f9d49', orange: '#f08c00', rouge: '#d6332a' };
 function styleFor(w) {
   const a = Core.applyReports(w, repPrep);
   w._st = a;
+  // en ville, pas de traits de couleur par défaut (on n'y roule pas) : réglable dans les calques
+  if (!S.showUrban && (w.tags._u || (a.kind === 'road' && /^(residential|living_street|service)$/.test(w.tags.highway)))) return null;
   const z = map.getZoom(), wt = z >= 16 ? 6 : z >= 14 ? 4.5 : 3;
   if (a.kind === 'road') return a.st === 'vert' ? null : { color: COL[a.st], weight: wt - 1, opacity: 0.9, dashArray: '2 6' };
   if (a.kind === 'foot') return { color: COL[a.st], weight: Math.max(2, wt - 2), opacity: 0.85, dashArray: '6 6' };
@@ -323,7 +325,7 @@ function restyle() {
     const w = ways.get(id); if (!w) continue;
     const st = styleFor(w);
     if (pl && st) pl.setStyle(st);
-    else if (pl && !st) { chemins.removeLayer(pl); drawn.delete(id); }
+    else if (pl && !st) { chemins.removeLayer(pl); drawn.set(id, null); }
     else if (!pl && st) { drawn.delete(id); drawWay(w); }
   }
 }
@@ -1013,6 +1015,7 @@ $('#bSettings').onclick = settingsPanel;
 function settingsPanel() {
   openSheet('<h2>Réglages' + X + '</h2>' +
     '<div class="toggle"><span>Guidage vocal</span><input type="checkbox" id="sV"' + (S.voice ? ' checked' : '') + '></div>' +
+    '<div class="toggle"><span>Chemins colorés aussi dans les villes</span><input type="checkbox" id="sU"' + (S.showUrban ? ' checked' : '') + '></div>' +
     '<label for="sP">Ton pseudo (affiché sur tes signalements)</label><input type="text" id="sP" maxlength="30" value="' + esc(S.pseudo) + '">' +
     '<hr><p><b>Partager les signalements avec les autres motards</b><br><span class="small">Renseigne l\'adresse et la clé publique (anon) de la base Supabase du groupe. Voir le guide d\'installation fourni avec l\'appli.</span></p>' +
     '<label for="sU">Adresse du projet</label><input type="url" id="sU" placeholder="https://xxxx.supabase.co" value="' + esc(S.sbUrl) + '">' +
@@ -1022,6 +1025,7 @@ function settingsPanel() {
     '<hr><p class="small"><b>Rappel :</b> la loi du 3 janvier 1991 (art. L362-1 du Code de l\'environnement) autorise les véhicules à moteur sur les routes et chemins ouverts à la circulation publique, et l\'interdit dans les espaces naturels hors de ces voies. Maires et préfets peuvent fermer des chemins par arrêté, et un propriétaire peut fermer une voie privée. Les couleurs de l\'appli sont une estimation : le panneau sur place fait foi.</p>' +
     '<p class="small">Chemins : © contributeurs OpenStreetMap (ODbL). Fonds : © IGN, OpenTopoMap, OSM.</p>');
   $('#sV').onchange = e => { S.voice = e.target.checked; saveS(); };
+  $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); };
   $('#sP').onchange = e => { S.pseudo = e.target.value.trim(); saveS(); };
   $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };
   $('#sExp').onclick = () => {
@@ -1048,6 +1052,8 @@ function settingsPanel() {
 // ---------- Fonds de carte & légende ----------
 $('#bLayers').onclick = () => {
   openSheet('<h2>Fond de carte' + X + '</h2>' + Object.entries(BASES).map(([k, b]) => '<button data-b="' + k + '" style="width:100%;margin-bottom:6px;text-align:left' + (S.base === k ? ';outline:3px solid #def503' : '') + '">' + esc(b.n) + '</button>').join('') +
+    '<hr><p><b>Chemins colorés</b></p>' +
+    '<div class="toggle"><span>Afficher aussi les chemins et rues dans les villes</span><input type="checkbox" id="tgU"' + (S.showUrban ? ' checked' : '') + '></div>' +
     '<hr><p><b>Sur la vue satellite</b></p>' +
     Object.entries(HYB).map(([k, h]) => '<div class="toggle"><span>' + esc(h.n) + '</span><input type="checkbox" data-h="' + k + '"' + ((S.hyb || {})[k] !== false ? ' checked' : '') + '></div>').join('') +
     '<hr><p><b>Points utiles</b></p>' +
@@ -1060,6 +1066,7 @@ $('#bLayers').onclick = () => {
   document.querySelectorAll('[data-o]').forEach(c => c.onchange = () => setOver(c.dataset.o, c.checked));
   document.querySelectorAll('[data-h]').forEach(c => c.onchange = () => { S.hyb = Object.assign({}, S.hyb, { [c.dataset.h]: c.checked }); saveS(); drawHybrid(); });
   $('#tgF').onchange = e => { S.poiFuel = e.target.checked; saveS(); syncFuelBtn(); drawPois(visibleKeys()); };
+  $('#tgU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); };
   $('#tgG').onchange = e => { S.poiPolice = e.target.checked; saveS(); drawPois(visibleKeys()); };
 };
 $('#bLegend').onclick = () => { const on = $('#legend').style.display === 'none'; $('#legend').style.display = on ? '' : 'none'; $('#bLegend').classList.toggle('on', on); S.legend = on; saveS(); };
