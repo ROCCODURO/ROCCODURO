@@ -95,7 +95,7 @@
   function buildGraph(ways, barriers, reports, opts) {
     opts = opts || {};
     const pref = opts.pref || 3;
-    const roadF = 1 + 0.75 * (pref - 1);
+    const roadF = [1, 1.5, 2.5, 4, 8][Math.max(1, Math.min(5, pref)) - 1]; // au maximum, 1 km de route « coûte » 8 km de chemin
     const idx = new Map();
     const lat = [], lon = [], adj = [];
     const blockedNodes = new Set();
@@ -140,6 +140,23 @@
           if (ow <= 0) adj[i].push({ to: prev, ...e });
         }
         prev = i;
+      }
+    }
+    // Raccords : dans OpenStreetMap, beaucoup de chemins s'arrêtent à quelques mètres d'une route ou d'un autre chemin
+    // sans y être reliés. On relie chaque bout isolé au point le plus proche (25 m max).
+    {
+      const GR = 0.0004, cellOf = (la, lo) => Math.floor(la / GR) + ':' + Math.floor(lo / GR), grid0 = new Map();
+      for (let i = 0; i < lat.length; i++) { if (!adj[i].length) continue; const k = cellOf(lat[i], lon[i]); let c = grid0.get(k); if (!c) grid0.set(k, c = []); c.push(i); }
+      const ends = [];
+      for (let i = 0; i < lat.length; i++) if (adj[i].length === 1) ends.push(i);
+      for (const i of ends) {
+        const nb = new Set(adj[i].map(e => e.to)); let best = -1, bd = 25;
+        const ky = Math.floor(lat[i] / GR), kx = Math.floor(lon[i] / GR);
+        for (let y = ky - 1; y <= ky + 1; y++) for (let x = kx - 1; x <= kx + 1; x++) {
+          const c = grid0.get(y + ':' + x); if (!c) continue;
+          for (const j of c) { if (j === i || nb.has(j)) continue; const d = dist(lat[i], lon[i], lat[j], lon[j]); if (d < bd) { bd = d; best = j; } }
+        }
+        if (best >= 0) { const way = adj[i][0].way, e = { len: bd, w: bd * 1.5 + 5, way }; adj[i].push({ to: best, ...e }); adj[best].push({ to: i, ...e }); }
       }
     }
     // barrières OSM
