@@ -508,7 +508,10 @@ async function geocode(v) {
   });
 }
 map.on('click', ev => { $('#results').style.display = 'none'; if (pick) mapPick(ev.latlng); });
-map.on('contextmenu', ev => placeMenu(ev.latlng.lat, ev.latlng.lng));
+// Petite vibration (Android : API de vibration ; iPhone : astuce de l'interrupteur natif, iOS 18+)
+const hapticEl = (() => { try { const l = document.createElement('label'); l.style.display = 'none'; l.innerHTML = '<input type="checkbox" switch>'; document.body.appendChild(l); return l; } catch (e) { return null; } })();
+function haptic() { try { if (navigator.vibrate) navigator.vibrate(15); else if (hapticEl) hapticEl.click(); } catch (e) {} }
+map.on('contextmenu', ev => { haptic(); placeMenu(ev.latlng.lat, ev.latlng.lng); });
 let tempMk;
 function placeMenu(la, lo, label) {
   if (tempMk) map.removeLayer(tempMk);
