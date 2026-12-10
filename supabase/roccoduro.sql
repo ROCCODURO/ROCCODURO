@@ -40,3 +40,8 @@ drop policy if exists "suppression" on reports;
 create policy "lecture"     on reports for select using (true);
 create policy "ajout"       on reports for insert with check (true);
 create policy "suppression" on reports for delete using (true);
+
+-- Droits d'accès pour l'appli (clé publishable = rôle « anon ») : les règles ci-dessus limitent ce qu'elle peut faire
+grant usage on schema public to anon;
+grant select, insert, update, delete on public.places to anon;
+grant select, insert, delete on public.reports to anon;
