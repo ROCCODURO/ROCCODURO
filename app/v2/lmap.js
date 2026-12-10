@@ -261,7 +261,10 @@
         this.fire('click', ev(e));
       });
       map.on('contextmenu', e => ctx(ev(e)));
-      map.on('moveend', () => this.fire('moveend', {}));
+      // pendant le guidage la carte bouge en continu : on prévient l'appli au plus une fois par seconde
+      let mvLast = 0, mvT = null;
+      const mvFire = () => { mvLast = Date.now(); mvT = null; this.fire('moveend', {}); };
+      map.on('moveend', () => { if (mvT) return; const w = 1000 - (Date.now() - mvLast); if (w <= 0) mvFire(); else mvT = setTimeout(mvFire, w); });
       map.on('dragstart', () => this.fire('dragstart', {}));
       // appui long au doigt = menu (comme le clic droit)
       let t = null, start = null;

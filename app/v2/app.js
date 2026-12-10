@@ -653,9 +653,9 @@ function onPos(p) {
   me = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, h, t: Date.now() };
   const ll = [me.lat, me.lon];
   if (!meMk) { meMk = L.marker(ll, { icon: meIcon(h), zIndexOffset: 1000, interactive: false }).addTo(map); meAcc = L.circle(ll, { radius: c.accuracy, weight: 1, color: '#0060de', fillOpacity: 0.08, interactive: false }).addTo(map); }
-  else { meMk.setLatLng(ll); meMk.setIcon(meIcon(document.body.classList.contains('nav3d') ? 0 : h)); meAcc.setLatLng(ll).setRadius(c.accuracy); }
+  else { if (!NAV.on) { meMk.setLatLng(ll); meAcc.setLatLng(ll); } meMk.setIcon(meIcon(document.body.classList.contains('nav3d') ? 0 : h)); meAcc.setRadius(c.accuracy); }
   const v3 = document.body.classList.contains('nav3d');
-  if (follow) { if (NAV.on) navCam(); else map.setView(ll, Math.max(map.getZoom(), 15)); }
+  if (NAV.on) navTarget(); else if (follow) map.setView(ll, Math.max(map.getZoom(), 15));
   if (NAV.on) navUpdate();
 }
 let watchId = null;
@@ -987,7 +987,7 @@ async function startNav() {
 }
 document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
 function stopNav() {
-  NAV.on = false; showRecenter(false); setView3d(false); restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
+  NAV.on = false; showRecenter(false); setView3d(false); ANIM.pos = null; ANIM.last = 0; ANIM.pad = 0; restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
   try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
   keepAwake(false); stopBgGps();
   if (window.speechSynthesis) speechSynthesis.cancel();
@@ -995,33 +995,86 @@ function stopNav() {
 $('#navStop').onclick = stopNav;
 // Vue en perspective « GPS voiture » : la carte tourne dans le sens de marche et s'incline vers l'horizon
 function setView3d(on) {
-  const b = document.body;
-  b.classList.toggle('nav3d', !!on);
+  document.body.classList.toggle('nav3d', !!on);
   const btn = $('#navView'); if (btn) btn.textContent = on ? 'Vue 2D' : 'Vue 3D';
   setBase(S.base); // en 3D, images normales (moins lourdes)
-  const ml = map.ml;
-  ml.setPadding({ top: on ? Math.round(innerHeight * 0.38) : 0, bottom: 0, left: 0, right: 0 });
+  setRelief(!!on && S.relief !== false);
   if (!on) NAV.rot = 0;
-  const c = me && NAV.on ? [me.lon, me.lat] : ml.getCenter();
-  ml.easeTo({ center: c, zoom: me && NAV.on ? navZoom() : ml.getZoom(), pitch: on ? 60 : 0, bearing: on ? (NAV.rot || 0) : 0, duration: 700 });
+  if (NAV.on) navKick();
+  else map.ml.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 });
 }
-// Caméra du guidage : suit la position, tourne dans le sens de marche (vue 3D)
-function navCam() {
-  if (!me || !follow) return;
-  const v3 = document.body.classList.contains('nav3d');
-  map.ml.easeTo({ center: [me.lon, me.lat], zoom: navZoom(), bearing: v3 ? (NAV.rot || 0) : 0, pitch: v3 ? 60 : 0, duration: 900, easing: t => t });
+// ---------- Relief 3D, ombrage des pentes et ciel ----------
+const DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+function setRelief(on) {
+  const ml = map.ml;
+  const go = () => {
+    if (on && !ml.getSource('dem')) {
+      ml.addSource('dem', { type: 'raster-dem', tiles: [DEM_URL], encoding: 'terrarium', tileSize: 256, maxzoom: 14, attribution: 'Relief © Mapzen, AWS Terrain Tiles' });
+      ml.addSource('dem-hs', { type: 'raster-dem', tiles: [DEM_URL], encoding: 'terrarium', tileSize: 256, maxzoom: 14 });
+      map._addLayer({ id: 'relief-ombre', type: 'hillshade', source: 'dem-hs', paint: { 'hillshade-exaggeration': 0.45, 'hillshade-shadow-color': '#2a2a22', 'hillshade-highlight-color': '#fffbe6', 'hillshade-illumination-anchor': 'map' } }, 500);
+    }
+    if (ml.getLayer('relief-ombre')) ml.setLayoutProperty('relief-ombre', 'visibility', on ? 'visible' : 'none');
+    try { ml.setTerrain(on ? { source: 'dem', exaggeration: 1.8 } : null); } catch (e) { console.warn(e); }
+  };
+  if (ml.isStyleLoaded()) go(); else ml.once('load', go);
 }
+{ // ciel clair et brume à l'horizon (visible quand la carte est inclinée)
+  const sky = () => { try { map.ml.setSky({ 'sky-color': '#7fb8ec', 'horizon-color': '#dcecf8', 'fog-color': '#e8f0f4', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.55, 'atmosphere-blend': 0 }); } catch (e) {} };
+  if (map.ml.isStyleLoaded()) sky(); else map.ml.once('load', sky);
+}
+// ---------- Caméra du guidage : mouvement continu entre deux positions GPS ----------
+// La position GPS arrive environ une fois par seconde : on fait glisser la flèche et la carte
+// pendant cet intervalle au lieu d'avancer par sauts. Le cap, le zoom et l'inclinaison suivent en douceur.
+const ANIM = { pos: null, from: null, to: null, t0: 0, dur: 1000, last: 0, raf: null, pad: 0 };
+function navTarget() {
+  if (!me) return;
+  const now = performance.now();
+  ANIM.from = ANIM.pos || [me.lon, me.lat]; ANIM.to = [me.lon, me.lat]; ANIM.t0 = now;
+  ANIM.dur = ANIM.last ? Math.max(300, Math.min(1500, now - ANIM.last)) : 600; ANIM.last = now;
+  navKick();
+}
+function navKick() { if (!ANIM.raf) { ANIM.tf = 0; ANIM.raf = requestAnimationFrame(navFrame); } }
+function speedZoom(v3) { // plus on roule vite, plus on voit loin
+  const v = (me && me.speed > 0 ? me.speed : 0) * 3.6;
+  const z = v < 15 ? 17 : v < 35 ? 16.3 : v < 60 ? 15.7 : 15.2;
+  return v3 ? z - 0.6 : z;
+}
+function navFrame(now) {
+  ANIM.raf = null;
+  if (!NAV.on || !me) { ANIM.pos = null; ANIM.last = 0; return; }
+  const ml = map.ml, v3 = document.body.classList.contains('nav3d');
+  let moving = false;
+  if (ANIM.to) {
+    const k = Math.min(1, (now - ANIM.t0) / ANIM.dur);
+    ANIM.pos = [ANIM.from[0] + (ANIM.to[0] - ANIM.from[0]) * k, ANIM.from[1] + (ANIM.to[1] - ANIM.from[1]) * k];
+    if (k < 1) moving = true;
+    const ll = [ANIM.pos[1], ANIM.pos[0]];
+    if (meMk) meMk.setLatLng(ll); if (meAcc) meAcc.setLatLng(ll);
+  }
+  if (follow && ANIM.pos) {
+    const tb = v3 ? (NAV.rot || 0) : 0, cb = ml.getBearing(), db = ((tb - cb) % 360 + 540) % 360 - 180;
+    const tz = NAV.z || speedZoom(v3), cz = ml.getZoom(), tp = v3 ? 66 : 0, cp = ml.getPitch();
+    const tpad = v3 ? Math.round(innerHeight * 0.38) : Math.round(innerHeight * 0.12);
+    const dt = ANIM.tf ? Math.min(0.25, (now - ANIM.tf) / 1000) : 0.016; ANIM.tf = now;
+    const f = 1 - Math.exp(-dt / 0.35); // lissage indépendant de la fluidité du téléphone
+    ANIM.pad += (tpad - ANIM.pad) * f;
+    ml.jumpTo({ center: ANIM.pos, bearing: cb + db * f, zoom: cz + (tz - cz) * f, pitch: cp + (tp - cp) * f, padding: { top: ANIM.pad, bottom: 0, left: 0, right: 0 } });
+    if (Math.abs(db) > 0.2 || Math.abs(tz - cz) > 0.01 || Math.abs(tp - cp) > 0.2 || Math.abs(tpad - ANIM.pad) > 1) moving = true;
+  }
+  if (moving) navKick();
+}
+function navCam() { navTarget(); }
 // Zoom +/- et déplacement de la carte pendant le guidage (y compris en 3D)
 const navZoom = () => NAV.z || (document.body.classList.contains('nav3d') ? 16 : 17);
 function navZoomBy(d) {
   NAV.z = Math.max(12, Math.min(19, navZoom() + d));
-  if (follow && me) navCam(); else map.setZoom(NAV.z);
+  if (follow && me) navKick(); else map.setZoom(NAV.z);
 }
 $('#nzIn').onclick = () => navZoomBy(1);
 $('#nzOut').onclick = () => navZoomBy(-1);
 let recT;
 function showRecenter(on) { $('#nzRe').style.display = on ? 'grid' : 'none'; clearTimeout(recT); if (on) recT = setTimeout(recenter, 20000); }
-function recenter() { follow = true; showRecenter(false); navCam(); }
+function recenter() { follow = true; showRecenter(false); navKick(); }
 $('#nzRe').onclick = recenter;
 map.on('dragstart', () => { if (NAV.on) showRecenter(true); });
 $('#navView').onclick = () => { S.nav3d = !document.body.classList.contains('nav3d'); saveS(); setView3d(S.nav3d); if (me) navUpdate(); };
@@ -1032,7 +1085,7 @@ function routeBearing(r, idx) { // sens du tracé 25 m devant la position
 }
 function turnMap(h) {
   if (h == null || !document.body.classList.contains('nav3d')) return;
-  NAV.rot = h; navCam();
+  NAV.rot = h; navKick();
   if (meMk) meMk.setIcon(meIcon(0)); // la flèche pointe toujours vers le haut : c'est la carte qui tourne
 }
 $('#navRep').onclick = () => { if (me) reportForm(me.lat, me.lon); };
@@ -1323,6 +1376,7 @@ function settingsPanel() {
     '<label>Apparence</label><div class="chips2" id="sTheme">' + [['sombre', 'Sombre'], ['clair', 'Clair'], ['auto', 'Comme le téléphone']].map(([k, l]) => '<button data-th="' + k + '"' + ((S.theme || 'clair') === k ? ' class="sel"' : '') + '>' + l + '</button>').join('') + '</div>' +
     '<button class="pri" id="sDeps" style="width:100%;margin-bottom:6px">Mes départements (cartes des chemins)</button>' +
     '<div class="toggle"><span>Guidage vocal</span><input type="checkbox" id="sV"' + (S.voice ? ' checked' : '') + '></div>' +
+    '<div class="toggle"><span>Relief 3D pendant le guidage (désactive-le si le téléphone rame)</span><input type="checkbox" id="sRel"' + (S.relief !== false ? ' checked' : '') + '></div>' +
     '<div class="toggle"><span>Chemins colorés aussi dans les villes</span><input type="checkbox" id="sU"' + (S.showUrban ? ' checked' : '') + '></div>' +
 
     '<hr><p><b>Partager les signalements avec les autres motards</b><br><span class="small">Renseigne l\'adresse et la clé publique (anon) de la base Supabase du groupe. Voir le guide d\'installation fourni avec l\'appli.</span></p>' +
@@ -1340,6 +1394,7 @@ function settingsPanel() {
   $('#sDeps').onclick = () => depsPanel();
   $('#sG').onchange = e => { S.gkey = e.target.value.trim(); saveS(); toast(S.gkey ? 'Street View s\'ouvrira dans l\'appli' : 'Street View s\'ouvrira dans Google Maps'); };
   document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { S.theme = b.dataset.th; saveS(); applyTheme(); document.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('sel', x === b)); });
+  $('#sRel').onchange = e => { S.relief = e.target.checked; saveS(); if (NAV.on && document.body.classList.contains('nav3d')) setRelief(S.relief); };
   $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };
   $('#sExp').onclick = () => {
