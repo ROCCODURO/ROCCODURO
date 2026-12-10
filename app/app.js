@@ -539,12 +539,14 @@ function routePanel() {
     '<details class="opts"' + (R.optsOpen ? ' open' : '') + '><summary>Options : étapes, priorité aux chemins…</summary>' +
     '<button class="ghost" id="rAdd" style="width:100%;margin:4px 0 6px">+ Ajouter une étape</button>' +
     '<label for="rPref">Priorité aux chemins : <b id="rPrefL"></b></label><input type="range" id="rPref" min="1" max="5" step="1" value="' + S.pref + '">' +
-    '<div class="toggle"><span>Passer aussi par les chemins incertains (orange)</span><input type="checkbox" id="rUnc"' + (S.uncertain ? ' checked' : '') + '></div></details>' +
+    '<div class="toggle"><span>Passer aussi par les chemins incertains (orange)</span><input type="checkbox" id="rUnc"' + (S.uncertain ? ' checked' : '') + '></div>' +
+    '<div class="toggle"><span>Éviter les nationales</span><input type="checkbox" id="rAvN"' + (S.avoidN ? ' checked' : '') + '></div></details>' +
     '<button class="pri" id="rGo" style="width:100%;min-height:52px">Calculer l\'itinéraire</button>' + res);
   const prefL = ['', 'le plus direct', 'quelques chemins', 'équilibré', 'beaucoup de chemins', 'maximum de chemins'];
   $('#rPrefL').textContent = prefL[S.pref];
   $('#rPref').oninput = e => { S.pref = +e.target.value; $('#rPrefL').textContent = prefL[S.pref]; saveS(); graphCache = null; };
   $('#rUnc').onchange = e => { S.uncertain = e.target.checked; saveS(); graphCache = null; };
+  $('#rAvN').onchange = e => { S.avoidN = e.target.checked; saveS(); graphCache = null; };
   document.querySelectorAll('[data-map]').forEach(b => b.onclick = () => { pick = { kind: 'pt', i: +b.dataset.map }; $('#sheet').classList.remove('open'); toast('Touche la carte pour placer le point', 4000); });
   document.querySelectorAll('[data-gps]').forEach(b => b.onclick = () => { setPoint(0, { gps: true, label: 'Ma position' }); routePanel(); });
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { R.pts.splice(+b.dataset.del, 1); drawPoints(); routePanel(); });
@@ -581,12 +583,12 @@ async function graphFor(pts, level) {
     hideToast();
     if (r.fail) throw new Error(navigator.onLine ? (lastLoadError || 'Chargement impossible') + ' : les chemins de cette zone n\'ont pas pu être chargés. Réessaie dans une minute (le serveur public OpenStreetMap est parfois saturé).' : 'Hors ligne : cette zone n\'a pas été téléchargée.');
   }
-  const sig = keys.join(',') + '|' + S.pref + S.uncertain + level + '|' + reports.length;
+  const sig = keys.join(',') + '|' + S.pref + S.uncertain + !!S.avoidN + level + '|' + reports.length;
   if (graphCache && graphCache.sig === sig) return graphCache.g;
   const ids = new Set(); const bars = new Map();
   for (const k of keys) { const c = cells.get(k); if (!c) continue; c.ids.forEach(i => ids.add(i)); c.bids.forEach(i => { const b = barriers.get(i); if (b) bars.set(i, b.tags); }); }
   const list = []; for (const i of ids) list.push(ways.get(i));
-  const g = Core.buildGraph(list, bars, reports, { pref: S.pref, uncertain: S.uncertain, level });
+  const g = Core.buildGraph(list, bars, reports, { pref: S.pref, uncertain: S.uncertain, level, avoidN: !!S.avoidN });
   graphCache = { sig, g };
   return g;
 }

@@ -124,6 +124,8 @@
       else if (a.kind === 'road' && a.st !== 'orange') f = roadF + (BIG_ROADS.has(w.tags.highway) ? 0.6 : 0);
       else f = a.st === 'vert' ? 1 : 1.35;
       if (a.rough) f *= 4;
+      // éviter les nationales : fortement pénalisées (empruntées seulement s'il n'y a vraiment pas d'autre passage)
+      if (opts.avoidN && (/^primary/.test(w.tags.highway || '') || /^N\s?\d/.test(w.tags.ref || ''))) f *= 12;
       const ow = w.tags.oneway === 'yes' || w.tags.oneway === '1' ? 1 : w.tags.oneway === '-1' ? -1 : 0;
       let prev = -1;
       for (let k = 0; k < w.nodes.length; k++) {
