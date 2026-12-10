@@ -1,0 +1,53 @@
+name: Publier ROCCODURO
+
+# Reconstruit l'appli et les fichiers de chemins par département, puis les met en ligne (GitHub Pages).
+# - à chaque modification de l'appli ou de la liste des départements
+# - chaque lundi matin, pour récupérer les dernières données OpenStreetMap
+# - à la demande (onglet Actions > Publier ROCCODURO > Run workflow)
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Outils
+        run: pip install osmium shapely
+      - name: Appli
+        run: mkdir -p site && cp -r app/. site/
+      - name: Chemins par département
+        run: |
+          DEPS=$(grep -v '^\s*#' departements.txt | awk 'NF{print $1}' | paste -sd, -)
+          echo "Départements : $DEPS"
+          python tools/build_departements.py --deps "$DEPS" --out site/data --cache .cache
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

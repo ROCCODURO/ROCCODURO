@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>ROCCODURO</title>
+<meta name="description" content="Carte et GPS pour l'enduro homologué : chemins colorés selon la probabilité d'autorisation, itinéraires A→B privilégiant les chemins, guidage vocal, signalements partagés et mode hors ligne.">
+<meta name="theme-color" content="#0b1630">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+/* VOICE: outil de terrain aux couleurs du logo ROCCODURO, punchy, lisible au soleil avec des gants.
+   IDEA: un maillot de cross : bleu roi, jaune fluo, blanc, liserés noirs, titres en italique gras.
+   PICTURE: la carte plein écran, c'est elle l'outil ; le logo en écran d'accueil et en pastille.
+   COLOUR and TYPE: châssis bleu nuit, bleu logo #0060de, jaune fluo #def503 pour l'action ; vert/orange/rouge réservés au statut des chemins ; Barlow Semi Condensed italique 800 pour les titres.
+   LAYOUT: carte plein écran, pastille logo + recherche en haut, 3 gros boutons en bas, panneau coulissant. */
+:root{--bg:#0b1630;--bg2:#13234d;--bg3:#203a7a;--ink:#ffffff;--mute:#b3c0dd;--acc:#def503;--blue:#0060de;--vert:#1f9d49;--orange:#f08c00;--rouge:#d6332a;--route:#0060de;
+--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.4 "Barlow Semi Condensed","Barlow","Roboto Condensed",system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;background:var(--bg3);min-height:44px;padding:0 14px;font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.pri{background:var(--acc);color:#0b0b0b;font-style:italic;font-weight:800}
+button.blue{background:var(--blue);color:#fff}
+button.ghost{background:transparent;border:1px solid var(--bg3)}
+button.danger{background:#5a1f1b}
+svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+input[type=text],input[type=search],input[type=url],select,textarea{width:100%;min-height:44px;font-size:16px;background:var(--bg2);border:1px solid var(--bg3);border-radius:10px;padding:8px 12px;color:var(--ink)}
+textarea{min-height:70px;resize:vertical}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row>*{flex:1}
+.small{font-size:13px;color:var(--mute)}
+#map{position:absolute;inset:0;background:#d9d6cf}
+.leaflet-control-attribution{font-size:10px}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;0,800;1,800;1,900&display=swap">
+</head>
+<body>
+<div id="map" role="application" aria-label="Carte"></div>
+<style>
+#splash{position:fixed;inset:0;z-index:2000;background:#fff;display:grid;place-items:center;transition:opacity .4s ease}
+#splash img{width:min(78vw,420px);height:auto}
+#splash.out{opacity:0;pointer-events:none}
+</style>
+<div id="splash"><img src="logo.jpg" alt="ROCCODURO"></div>
+
+<style>
+#top{position:absolute;z-index:1000;top:calc(var(--st) + 10px);left:10px;right:10px;display:flex;gap:8px}
+#top .search{flex:1;position:relative}
+#q{background:var(--bg);border-color:var(--bg);box-shadow:0 2px 10px #0006;padding-left:42px}
+#top .search svg{position:absolute;left:12px;top:11px;color:var(--mute)}
+#top>button{background:var(--bg);box-shadow:0 2px 10px #0006;width:48px;padding:0;flex:none}
+#bLogo{background:#fff!important;border:3px solid var(--blue);overflow:hidden;border-radius:50%!important;height:48px}
+#bLogo img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;transform:scale(1.35)}
+#results{position:absolute;top:50px;left:-56px;right:-56px;background:var(--bg);border-radius:10px;overflow:hidden;box-shadow:0 6px 20px #0008;display:none}
+#results button{display:block;width:100%;text-align:left;background:none;border-radius:0;border-bottom:1px solid var(--bg2);font-weight:500}
+#fabs{position:absolute;z-index:1000;right:10px;top:calc(var(--st) + 70px);display:flex;flex-direction:column;gap:8px}
+#fabs button{width:48px;height:48px;padding:0;background:var(--bg);box-shadow:0 2px 10px #0006}
+#fabs button.on{color:var(--acc)}
+#fabs .sat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;font-size:11px;line-height:1}
+#fabs .sat.on{background:var(--blue);color:#fff}
+#legend{position:absolute;z-index:999;left:10px;top:calc(var(--st) + 66px);background:#0b1630e6;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.7}
+#legend i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+#zoomhint{position:absolute;z-index:999;left:50%;transform:translateX(-50%);bottom:calc(var(--sb) + 92px);background:#0b1630e6;padding:6px 12px;border-radius:20px;font-size:14px;white-space:nowrap}
+#toast{position:absolute;z-index:1300;left:50%;transform:translateX(-50%);top:calc(var(--st) + 66px);background:var(--acc);color:#0b0b0b;font-weight:700;padding:8px 14px;border-radius:20px;display:none;max-width:92vw;text-align:center}
+</style>
+<div id="top">
+  <button id="bLogo" aria-label="À propos de ROCCODURO"><img src="logo.jpg" alt="ROCCODURO"></button>
+  <div class="search">
+    <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <input id="q" type="search" placeholder="Chercher un lieu, une adresse…" autocomplete="off" aria-label="Rechercher un lieu">
+    <div id="results"></div>
+  </div>
+  <button id="bSettings" aria-label="Réglages"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</div>
+<div id="fabs">
+  <button id="bLocate" aria-label="Ma position"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button id="bSat" aria-label="Vue satellite" class="sat"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><span>Sat</span></button>
+  <button id="bLayers" aria-label="Fond de carte"><svg class="i" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg></button>
+  <button id="bLegend" aria-label="Légende" class="on"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+</div>
+<div id="legend">
+  <div><i style="background:var(--vert)"></i>Chemin probablement autorisé</div>
+  <div><i style="background:var(--orange)"></i>Statut incertain</div>
+  <div><i style="background:var(--rouge)"></i>Interdit ou très probablement</div>
+</div>
+<div id="zoomhint">Zoome pour voir les chemins</div>
+<div id="toast" role="status"></div>
+
+<style>
+#bar{position:absolute;z-index:1000;left:0;right:0;bottom:0;padding:10px 10px calc(var(--sb) + 10px);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:linear-gradient(#0b163000,#0b1630dd 30%)}
+#bar button{min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:14px;background:var(--bg);box-shadow:0 2px 10px #0006}
+#bar button.pri{background:var(--acc)}
+#bar button{border-bottom:3px solid var(--blue)}
+#sheet{position:absolute;z-index:1100;left:0;right:0;bottom:0;max-height:78vh;overflow:auto;background:var(--bg);border-radius:18px 18px 0 0;padding:6px 16px calc(var(--sb) + 18px);box-shadow:0 -6px 30px #000a;transform:translateY(105%);transition:transform .22s ease}
+#sheet.open{transform:none}
+#sheet .grab{width:44px;height:5px;border-radius:3px;background:var(--bg3);margin:4px auto 8px}
+#sheet h2{font-size:26px;font-style:italic;font-weight:900;line-height:1.1;margin:4px 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+#sheet h2 button{min-height:40px;width:40px;padding:0;flex:none}
+.pt{display:grid;grid-template-columns:28px minmax(0,1fr) auto auto;gap:6px;align-items:center;margin-bottom:6px}
+.pt b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;color:#0b0b0b;background:var(--acc)}
+.note{background:#3a2a05;border-left:4px solid var(--orange);padding:8px 10px;border-radius:8px;font-size:14px;margin:8px 0}
+.lbl{font-size:13px;color:var(--mute);margin:12px 0 6px}
+.saved{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin-bottom:6px}
+.saved .sv-open{text-align:left;background:var(--bg2);display:flex;flex-direction:column;align-items:flex-start;padding:8px 12px}
+.saved .sv-open b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.saved button{min-height:52px}
+.pt .v{background:var(--bg2);border-radius:10px;padding:10px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt .v.pick{outline:2px dashed var(--acc)}
+.pt button{padding:0 10px;min-height:42px;font-size:14px}
+.stat{display:flex;gap:16px;margin:12px 0 6px}
+.stat div{font-size:13px;color:var(--mute)}
+.stat strong{display:block;font-size:30px;line-height:1;color:var(--ink)}
+.mix{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--bg3);margin:6px 0}
+.mix span{display:block;height:100%}
+.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.chips button{text-align:left;font-weight:600;display:flex;gap:8px;align-items:center;min-height:52px}
+.chips button.sel{outline:3px solid var(--acc)}
+.dot{width:14px;height:14px;border-radius:50%;flex:none}
+.reasons{margin:8px 0;padding-left:18px}
+.prob{font-size:40px;font-weight:800;line-height:1}
+.bar2{height:8px;border-radius:4px;background:var(--bg3);overflow:hidden;margin:6px 0 10px}
+.bar2 span{display:block;height:100%}
+.toggle{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 0}
+.toggle input{width:26px;height:26px;accent-color:var(--acc)}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.prog{height:10px;background:var(--bg3);border-radius:5px;overflow:hidden;margin:8px 0}
+.prog span{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--mute)}
+button:disabled{opacity:.5}
+hr{border:0;border-top:1px solid var(--bg3);margin:14px 0}
+a{color:var(--acc)}
+</style>
+<nav id="bar">
+  <button id="bRoute"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></svg>Itinéraire</button>
+  <button id="bReport"><svg class="i" viewBox="0 0 24 24"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Signaler</button>
+  <button id="bOffline"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg>Départements</button>
+</nav>
+<section id="sheet" aria-live="polite"><div class="grab"></div><div id="sheetBody"></div></section>
+
+<style>
+#nav{position:absolute;inset:0;z-index:1200;pointer-events:none;display:none}
+#nav.on{display:block}
+#navTop{pointer-events:auto;position:absolute;left:10px;right:10px;top:calc(var(--st) + 10px);background:var(--bg);border-radius:16px;padding:12px 14px;display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:center;box-shadow:0 4px 20px #000a}
+#navArrow{width:64px;height:64px;border-radius:14px;background:var(--acc);color:#0b0b0b;display:grid;place-items:center}
+#navArrow svg{width:44px;height:44px;stroke-width:3}
+#navDist{font-size:42px;font-weight:900;font-style:italic;line-height:1}
+#navText{font-size:18px;line-height:1.2}
+#navWarn{pointer-events:auto;position:absolute;left:10px;right:10px;top:calc(var(--st) + 112px);background:var(--orange);color:#1a1a1a;font-weight:700;border-radius:12px;padding:8px 12px;display:none}
+#navBot{pointer-events:auto;position:absolute;left:10px;right:10px;bottom:calc(var(--sb) + 10px);background:var(--bg);border-radius:16px;padding:10px 12px;box-shadow:0 -4px 20px #0008}
+#navBot .st{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
+#navBot .st div{font-size:12px;color:var(--mute)}
+#navBot strong{display:block;font-size:24px;color:var(--ink);line-height:1.05;white-space:nowrap}
+#navBot .acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#navBot button{min-height:52px}
+body.navon #fabs{display:none}
+</style>
+<div id="nav" aria-live="assertive">
+  <div id="navTop"><div id="navArrow"></div><div><div id="navDist">–</div><div id="navText">Recherche du signal GPS…</div></div></div>
+  <div id="navWarn">Tu roules sur un chemin au statut incertain</div>
+  <div id="navBot">
+    <div class="st"><div><strong id="navLeft">–</strong>restant</div><div><strong id="navEta">–</strong>arrivée</div><div><strong id="navSpeed">–</strong>km/h</div></div>
+    <div class="acts"><button id="navRep">Signaler ici</button><button id="navStop" class="danger">Quitter</button></div>
+  </div></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

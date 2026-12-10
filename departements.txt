@@ -1,0 +1,5 @@
+# Départements proposés dans l'appli (un code par ligne, le nom est facultatif).
+# Ajouter une ligne puis enregistrer : l'appli est republiée automatiquement avec ce département.
+78 Yvelines
+28 Eure-et-Loir
+91 Essonne

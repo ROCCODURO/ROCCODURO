@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""ROCCODURO – prépare un fichier de chemins par département à partir des extraits OpenStreetMap (Geofabrik).
+
+Usage : python tools/build_departements.py --deps 78,28,91 --out site/data [--cache .cache]
+Le fichier produit (data/dep-78.json) contient les chemins, routes et barrières de toutes
+les cases (0,08° × 0,12°) qui touchent le département, au format attendu par l'appli.
+"""
+import argparse, json, math, os, re, sys, time, urllib.request, gzip
+from datetime import date
+
+import osmium
+from shapely.geometry import shape, box
+
+DLAT, DLON = 0.08, 0.12  # doit correspondre à app.js
+GEOFABRIK = 'https://download.geofabrik.de/europe/france/{}-latest.osm.pbf'
+DEPS_GEOJSON = 'https://raw.githubusercontent.com/gregoiredavid/france-geojson/master/departements-version-simplifiee.geojson'
+HW = {'track', 'path', 'bridleway', 'unclassified', 'residential', 'living_street', 'service', 'road',
+      'tertiary', 'tertiary_link', 'secondary', 'secondary_link', 'primary', 'primary_link'}
+SKIP_SERVICE = {'driveway', 'parking_aisle', 'drive-through', 'emergency_access'}
+KEEP = re.compile(r'^(highway|tracktype|surface|smoothness|access|motor_vehicle|motorcycle|vehicle|motorcar|oneway|name|ref|service|barrier|locked|.*:conditional)$')
+REGIONS = {
+    'alsace': '67 68', 'aquitaine': '24 33 40 47 64', 'auvergne': '03 15 43 63', 'basse-normandie': '14 50 61',
+    'bourgogne': '21 58 71 89', 'bretagne': '22 29 35 56', 'centre': '18 28 36 37 41 45',
+    'champagne-ardenne': '08 10 51 52', 'corse': '2A 2B', 'franche-comte': '25 39 70 90', 'haute-normandie': '27 76',
+    'ile-de-france': '75 77 78 91 92 93 94 95', 'languedoc-roussillon': '11 30 34 48 66', 'limousin': '19 23 87',
+    'lorraine': '54 55 57 88', 'midi-pyrenees': '09 12 31 32 46 65 81 82', 'nord-pas-de-calais': '59 62',
+    'pays-de-la-loire': '44 49 53 72 85', 'picardie': '02 60 80', 'poitou-charentes': '16 17 79 86',
+    'provence-alpes-cote-d-azur': '04 05 06 13 83 84', 'rhone-alpes': '01 07 26 38 42 69 73 74',
+}
+DEP_REGION = {d: r for r, ds in REGIONS.items() for d in ds.split()}
+
+
+def cell_key(lat, lon):
+    return f'{math.floor(lat / DLAT)}_{math.floor(lon / DLON)}'
+
+
+def cell_box(k):
+    i, j = map(int, k.split('_'))
+    return box(j * DLON, i * DLAT, (j + 1) * DLON, (i + 1) * DLAT)
+
+
+def download(url, dest):
+    if os.path.exists(dest) and os.path.getsize(dest) > 0 and time.time() - os.path.getmtime(dest) < 20 * 3600:
+        return dest
+    print('Téléchargement', url, flush=True)
+    tmp = dest + '.part'
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r, open(tmp, 'wb') as f:
+                while True:
+                    b = r.read(1 << 20)
+                    if not b:
+                        break
+                    f.write(b)
+            os.replace(tmp, dest)
+            return dest
+        except Exception as e:  # réseau capricieux : on réessaie
+            print('  échec', e, '– nouvel essai', flush=True)
+            time.sleep(10 * (attempt + 1))
+    raise SystemExit('Téléchargement impossible : ' + url)
+
+
+class Collector(osmium.SimpleHandler):
+    def __init__(self, bounds, ways, barriers):
+        super().__init__()
+        self.s, self.w, self.n, self.e = bounds
+        self.ways, self.barriers = ways, barriers
+
+    def inside(self, lat, lon):
+        return self.s <= lat <= self.n and self.w <= lon <= self.e
+
+    def node(self, n):
+        if 'barrier' in n.tags and n.location.valid() and self.inside(n.location.lat, n.location.lon) and n.id not in self.barriers:
+            self.barriers[n.id] = (round(n.location.lat, 6), round(n.location.lon, 6),
+                                   {t.k: t.v for t in n.tags if KEEP.match(t.k)})
+
+    def way(self, w):
+        hw = w.tags.get('highway')
+        if hw not in HW or w.id in self.ways:
+            return
+        if hw == 'service' and w.tags.get('service') in SKIP_SERVICE:
+            return
+        refs, coords, hit = [], [], False
+        for nr in w.nodes:
+            if not nr.location.valid():
+                return
+            la, lo = nr.location.lat, nr.location.lon
+            refs.append(nr.ref)
+            coords.append((round(la, 6), round(lo, 6)))
+            hit = hit or self.inside(la, lo)
+        if hit and len(coords) >= 2:
+            self.ways[w.id] = ({t.k: t.v for t in w.tags if KEEP.match(t.k)}, refs, coords)
+
+
+def encode_coords(coords):
+    out, pl, po = [], 0, 0
+    for la, lo in coords:
+        a, b = round(la * 1e6), round(lo * 1e6)
+        out += [a - pl, b - po]
+        pl, po = a, b
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--deps', required=True, help='codes séparés par des virgules, ex. 78,28,91')
+    ap.add_argument('--out', default='site/data')
+    ap.add_argument('--cache', default='.cache')
+    ap.add_argument('--pbf', action='append', default=[], help='fichier .osm.pbf local (tests) au lieu de Geofabrik')
+    ap.add_argument('--deps-geojson', default=None)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    os.makedirs(a.cache, exist_ok=True)
+    codes = [c.strip().upper().zfill(2) for c in a.deps.split(',') if c.strip()]
+
+    gj_path = a.deps_geojson or download(DEPS_GEOJSON, os.path.join(a.cache, 'departements.geojson'))
+    feats = {f['properties']['code']: f for f in json.load(open(gj_path, encoding='utf-8'))['features']}
+    unknown = [c for c in codes if c not in feats]
+    if unknown:
+        raise SystemExit('Départements inconnus : ' + ', '.join(unknown))
+    polys = {c: shape(f['geometry']) for c, f in feats.items()}
+
+    # cases de chaque département
+    dep_cells = {}
+    for c in codes:
+        mnx, mny, mxx, mxy = polys[c].bounds
+        ks = []
+        for i in range(math.floor(mny / DLAT), math.floor(mxy / DLAT) + 1):
+            for j in range(math.floor(mnx / DLON), math.floor(mxx / DLON) + 1):
+                k = f'{i}_{j}'
+                if cell_box(k).intersects(polys[c]):
+                    ks.append(k)
+        dep_cells[c] = ks
+    all_cells = {k for ks in dep_cells.values() for k in ks}
+    boxes = [cell_box(k).bounds for k in all_cells]
+    bounds = (min(b[1] for b in boxes), min(b[0] for b in boxes), max(b[3] for b in boxes), max(b[2] for b in boxes))
+
+    # régions à télécharger : celles des départements choisis et de leurs voisins (les cases débordent)
+    union_cells = box(bounds[1], bounds[0], bounds[3], bounds[2])
+    regions = sorted({DEP_REGION[d] for d, p in polys.items() if p.intersects(union_cells) and d in DEP_REGION})
+    pbfs = a.pbf or [download(GEOFABRIK.format(r), os.path.join(a.cache, r + '.osm.pbf')) for r in regions]
+    print('Régions :', ', '.join(regions) if not a.pbf else 'fichiers locaux', flush=True)
+
+    ways, barriers = {}, {}
+    for p in pbfs:
+        t0 = time.time()
+        Collector(bounds, ways, barriers).apply_file(p, locations=True, idx='flex_mem')
+        print(f'  {os.path.basename(p)} : {len(ways)} voies, {len(barriers)} barrières ({time.time() - t0:.0f} s)', flush=True)
+
+    # index des voies par case
+    by_cell = {}
+    for wid, (tags, refs, coords) in ways.items():
+        for k in {cell_key(la, lo) for la, lo in coords}:
+            if k in all_cells:
+                by_cell.setdefault(k, []).append(wid)
+    bar_cell = {}
+    for nid, (la, lo, tags) in barriers.items():
+        k = cell_key(la, lo)
+        if k in all_cells:
+            bar_cell.setdefault(k, []).append(nid)
+
+    today = date.today().isoformat()
+    index = []
+    for c in codes:
+        wids = sorted({w for k in dep_cells[c] for w in by_cell.get(k, [])})
+        pos = {w: n for n, w in enumerate(wids)}
+        out = {
+            'v': 1, 'code': c, 'nom': feats[c]['properties']['nom'], 'date': today, 'dlat': DLAT, 'dlon': DLON,
+            'source': '© contributeurs OpenStreetMap (ODbL), extrait Geofabrik',
+            'w': [[w, ways[w][0], ways[w][1], encode_coords(ways[w][2])] for w in wids],
+            'c': {k: [pos[w] for w in by_cell.get(k, [])] for k in dep_cells[c]},
+            'b': [[n, *barriers[n][:2], barriers[n][2]] for k in dep_cells[c] for n in bar_cell.get(k, [])],
+        }
+        path = os.path.join(a.out, f'dep-{c}.json')
+        raw = json.dumps(out, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+        open(path, 'wb').write(raw)
+        gz = len(gzip.compress(raw, 6))
+        empty = sum(1 for k in dep_cells[c] if not by_cell.get(k))
+        print(f'{c} {out["nom"]} : {len(wids)} voies, {len(out["c"])} cases ({empty} vides), {len(raw) / 1e6:.1f} Mo ({gz / 1e6:.1f} Mo compressé)', flush=True)
+        index.append({'code': c, 'nom': out['nom'], 'date': today, 'bytes': len(raw), 'gz': gz, 'ways': len(wids), 'cells': len(out['c'])})
+    json.dump({'v': 1, 'date': today, 'deps': index}, open(os.path.join(a.out, 'index.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+
+
+if __name__ == '__main__':
+    main()

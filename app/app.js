@@ -1,0 +1,996 @@
+/* ROCCODURO – application (carte, données, itinéraire, navigation, signalements, hors ligne) */
+{
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const HOME = [48.5167, 1.8333]; // Ablis (78660)
+const fmtD = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',') + ' km';
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+// ---------- Réglages ----------
+const DEF = { pref: 4, uncertain: false, voice: true, base: 'ign', pseudo: '', sbUrl: '', sbKey: '', radius: 45, center: HOME, over: [] };
+let S = DEF;
+try { S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('rcd-settings') || '{}')); } catch (e) {}
+const saveS = () => { try { localStorage.setItem('rcd-settings', JSON.stringify(S)); } catch (e) {} };
+
+// ---------- Petits outils d'interface ----------
+let toastT;
+function toast(t, ms) { const el = $('#toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toastT); if (ms !== 0) toastT = setTimeout(() => el.style.display = 'none', ms || 2600); }
+function hideToast() { $('#toast').style.display = 'none'; }
+function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.add('open'); const c = $('#sheetBody [data-close]'); if (c) c.onclick = closeSheet; }
+function closeSheet() { $('#sheet').classList.remove('open'); pick = null; }
+const X = '<button data-close aria-label="Fermer"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>';
+
+// ---------- Stockage local (IndexedDB) ----------
+let dbp;
+function db() {
+  if (!dbp) dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('roccoduro', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result, has = n => d.objectStoreNames.contains(n);
+      if (!has('cells')) d.createObjectStore('cells');
+      if (!has('reports')) d.createObjectStore('reports', { keyPath: 'id' });
+      if (!has('routes')) d.createObjectStore('routes', { keyPath: 'id' });
+    };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  return dbp;
+}
+async function idb(store, mode, fn) {
+  try {
+    const d = await db();
+    return await new Promise((res, rej) => { const tx = d.transaction(store, mode); const st = tx.objectStore(store); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); });
+  } catch (e) { console.warn('IDB', e); return undefined; }
+}
+
+// ---------- Carte ----------
+const IGN = (layer, fmt) => 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=' + layer + '&STYLE=normal&TILEMATRIXSET=PM&FORMAT=' + fmt + '&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
+const BASES = {
+  ign: { n: 'IGN Plan', url: IGN('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), o: { maxNativeZoom: 18, attribution: '© IGN' } },
+  photo: { n: 'Satellite (photo aérienne IGN)', url: IGN('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), o: { maxNativeZoom: 19, attribution: '© IGN' } },
+  topo: { n: 'OpenTopoMap (relief)', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', o: { maxNativeZoom: 17, subdomains: 'abc', attribution: '© OpenTopoMap, © OSM' } },
+  osm: { n: 'OpenStreetMap', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', o: { maxNativeZoom: 19, attribution: '© OpenStreetMap' } }
+};
+const OVERS = {
+  forets: { n: 'Forêts publiques (ONF)', l: 'FORETS.PUBLIQUES' },
+  rn: { n: 'Réserves naturelles nationales', l: 'PROTECTEDAREAS.RN' },
+  apb: { n: 'Arrêtés de protection de biotope', l: 'PROTECTEDAREAS.APB' }
+};
+const map = L.map('map', { zoomControl: false, center: S.center || HOME, zoom: 13, maxZoom: 19, tapHold: true });
+L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
+map.attributionControl.setPrefix('Données © contributeurs OpenStreetMap');
+let baseLayer;
+function setBase(k) {
+  if (!BASES[k]) k = 'ign';
+  if (baseLayer) map.removeLayer(baseLayer);
+  const b = BASES[k];
+  baseLayer = L.tileLayer(b.url, Object.assign({ maxZoom: 19, crossOrigin: true }, b.o)).addTo(map);
+  baseLayer.bringToBack();
+  S.base = k; saveS();
+  const sb = document.getElementById('bSat'); if (sb) sb.classList.toggle('on', k === 'photo');
+}
+setBase(S.base);
+const overLayers = {};
+function setOver(k, on) {
+  if (on && !overLayers[k]) overLayers[k] = L.tileLayer.wms('https://data.geopf.fr/wms-r/wms', { layers: OVERS[k].l, format: 'image/png', transparent: true, opacity: 0.45, crossOrigin: true, attribution: '© IGN' }).addTo(map);
+  if (!on && overLayers[k]) { map.removeLayer(overLayers[k]); delete overLayers[k]; }
+  S.over = Object.keys(overLayers); saveS();
+}
+(S.over || []).forEach(k => OVERS[k] && setOver(k, true));
+const canvas = L.canvas({ padding: 0.3, tolerance: 8 });
+const chemins = L.layerGroup().addTo(map);
+const barrierLayer = L.layerGroup();
+const reportLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const pointLayer = L.layerGroup().addTo(map);
+
+// ---------- Données OpenStreetMap par cases ----------
+const DLAT = 0.08, DLON = 0.12, MINZ = 12;
+let lastLoadError = '';
+const ways = new Map(), barriers = new Map(), cells = new Map(), pending = new Map();
+const cellKey = (la, lo) => Math.floor(la / DLAT) + '_' + Math.floor(lo / DLON);
+const cellBox = k => { const [i, j] = k.split('_').map(Number); return [i * DLAT, j * DLON, (i + 1) * DLAT, (j + 1) * DLON]; };
+function keysFor(s, w, n, e) {
+  const out = [];
+  for (let i = Math.floor(s / DLAT); i <= Math.floor(n / DLAT); i++) for (let j = Math.floor(w / DLON); j <= Math.floor(e / DLON); j++) out.push(i + '_' + j);
+  return out;
+}
+const HW = 'track|path|bridleway|unclassified|residential|living_street|service|road|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link';
+const SKIP_SERVICE = /^(driveway|parking_aisle|drive-through|emergency_access)$/;
+const KEEP = /^(highway|tracktype|surface|smoothness|access|motor_vehicle|motorcycle|vehicle|motorcar|oneway|name|ref|service|barrier|locked|.*:conditional)$/;
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+let opBusy = 0; // nombre de réponses « serveur saturé » récentes
+async function overpass(q, onWait) {
+  let last, wait = 2000;
+  for (let attempt = 0; attempt < 9; attempt++) {
+    const url = OVERPASS[attempt % OVERPASS.length];
+    try {
+      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      const txt = await r.text();
+      let j = null;
+      try { j = JSON.parse(txt); } catch (e) {}
+      // une réponse n'est valable que si c'est du JSON complet, sans erreur d'exécution
+      if (r.ok && j && Array.isArray(j.elements) && !/error|timed out|out of memory/i.test(j.remark || '')) { opBusy = 0; return j; }
+      last = new Error(r.status === 429 || r.status >= 500 || /capacity|busy|rate/i.test(txt) ? 'Serveur OpenStreetMap saturé' : 'Réponse invalide du serveur (' + r.status + ')');
+    } catch (e) { last = new Error('Serveur OpenStreetMap injoignable'); }
+    opBusy++;
+    if (attempt % OVERPASS.length === OVERPASS.length - 1 || attempt === 0) {
+      onWait && onWait(Math.round(wait / 1000));
+      await sleep(wait); wait = Math.min(wait * 2, 20000);
+    }
+  }
+  throw last;
+}
+function slim(tags) { const o = {}; for (const k in tags) if (KEEP.test(k)) o[k] = tags[k]; return o; }
+async function fetchCell(k, onWait) {
+  const [s, w, n, e] = cellBox(k), bb = s + ',' + w + ',' + n + ',' + e;
+  const j = await overpass('[out:json][timeout:90];(way["highway"~"^(' + HW + ')$"](' + bb + ');node["barrier"](' + bb + '););out body geom qt;', onWait);
+  const data = { t: Date.now(), w: [], b: [] };
+  for (const el of j.elements || []) {
+    if (el.type === 'way' && el.tags && el.geometry) {
+      if (el.tags.highway === 'service' && SKIP_SERVICE.test(el.tags.service || '')) continue;
+      const g = [];
+      for (const p of el.geometry) g.push(p ? Math.round(p.lat * 1e6) / 1e6 : null, p ? Math.round(p.lon * 1e6) / 1e6 : null);
+      data.w.push({ i: el.id, t: slim(el.tags), n: el.nodes, g });
+    } else if (el.type === 'node' && el.tags && el.tags.barrier) {
+      data.b.push({ i: el.id, la: el.lat, lo: el.lon, t: slim(el.tags) });
+    }
+  }
+  if (!data.w.length) throw new Error('Réponse vide du serveur'); // jamais mise en cache
+  return data;
+}
+function ingest(k, data) {
+  const ids = [];
+  for (const x of data.w) {
+    if (!ways.has(x.i)) {
+      const geom = [];
+      for (let q = 0; q < x.g.length; q += 2) geom.push(x.g[q] == null ? null : [x.g[q], x.g[q + 1]]);
+      ways.set(x.i, { id: x.i, tags: x.t, nodes: x.n, geom });
+    }
+    ids.push(x.i);
+  }
+  for (const b of data.b) barriers.set(b.i, { lat: b.la, lon: b.lo, tags: b.t });
+  cells.set(k, { ids, bids: data.b.map(b => b.i), t: data.t });
+}
+async function loadCell(k, forceNet) {
+  if (cells.has(k) && !forceNet) return true;
+  if (pending.has(k)) return pending.get(k);
+  const p = (async () => {
+    if (!forceNet) {
+      const c = await idb('cells', 'readonly', st => st.get(k));
+      if (c && ((c.w && c.w.length) || c.src === 'dep')) { ingest(k, c); return true; } // une case vide venant d'Overpass est ignorée et rechargée
+    }
+    if (!navigator.onLine) return false;
+    const data = await fetchCell(k, sec => toast('Serveur OpenStreetMap saturé, nouvel essai dans ' + sec + ' s…', 0));
+    await idb('cells', 'readwrite', st => st.put(data, k));
+    ingest(k, data);
+    return true;
+  })().catch(e => { console.warn(k, e); lastLoadError = e.message; return false; }).finally(() => pending.delete(k));
+  pending.set(k, p);
+  return p;
+}
+async function ensureCells(keys, onProg, stopRef) {
+  let done = 0, fail = 0, i = 0;
+  const worker = async () => {
+    while (i < keys.length) {
+      if (stopRef && stopRef.stop) return;
+      const k = keys[i++];
+      const ok = await loadCell(k);
+      if (!ok) fail++;
+      done++; onProg && onProg(done, keys.length, fail);
+    }
+  };
+  await worker();
+  return { done, fail };
+}
+
+// ---------- Signalements ----------
+const RTYPES = {
+  barrage: { l: 'Barrière / barrage', c: '#d6332a', d: 'Passage physiquement fermé' },
+  interdit: { l: 'Panneau d\'interdiction', c: '#7d1414', d: 'B0, B7b, arrêté municipal…' },
+  autorise: { l: 'Vérifié : autorisé', c: '#1f9d49', d: 'Chemin ouvert, pas de panneau' },
+  impraticable: { l: 'Impraticable', c: '#9a6400', d: 'Boue, ornières, arbre tombé' },
+  info: { l: 'Autre info', c: '#0060de', d: 'Gué, danger, point de vue…' }
+};
+let reports = [];
+let repPrep = [];
+function prepReports() { repPrep = reports.map(r => ({ lat: r.lat, lon: r.lon, type: r.type, cosLat: Math.cos(r.lat * Math.PI / 180) })); }
+async function loadReports() { reports = (await idb('reports', 'readonly', st => st.getAll())) || []; prepReports(); drawReports(); }
+async function saveReport(r) { await idb('reports', 'readwrite', st => st.put(r)); }
+function flagIcon(c) { return L.divIcon({ className: '', iconSize: [30, 34], iconAnchor: [6, 32], html: '<svg width="30" height="34" viewBox="0 0 30 34"><path d="M6 33V3" stroke="#111" stroke-width="3"/><path d="M6 3h20l-5 7 5 7H6z" fill="' + c + '" stroke="#fff" stroke-width="2"/></svg>' }); }
+function drawReports() {
+  reportLayer.clearLayers();
+  for (const r of reports) {
+    const t = RTYPES[r.type] || RTYPES.info;
+    L.marker([r.lat, r.lon], { icon: flagIcon(t.c), keyboard: false }).on('click', ev => { L.DomEvent.stop(ev); showReport(r); }).addTo(reportLayer);
+  }
+}
+function showReport(r) {
+  const t = RTYPES[r.type] || RTYPES.info;
+  const d = r.created_at ? new Date(r.created_at).toLocaleDateString('fr-FR') : '';
+  openSheet('<h2>' + esc(t.l) + X + '</h2><p>' + (r.comment ? esc(r.comment) : '<span class="small">Pas de commentaire</span>') + '</p><p class="small">' + esc(r.author || 'Anonyme') + (d ? ' · ' + esc(d) : '') + (r.synced ? ' · partagé' : r.mine ? ' · sur ce téléphone uniquement' : '') + '</p>' +
+    (r.mine ? '<button class="danger" id="delRep">Supprimer mon signalement</button>' : ''));
+  const b = $('#delRep');
+  if (b) b.onclick = async () => {
+    reports = reports.filter(x => x.id !== r.id);
+    await idb('reports', 'readwrite', st => st.delete(r.id));
+    if (r.synced && sbOn()) sb('DELETE', '?id=eq.' + encodeURIComponent(r.id)).catch(() => {});
+    afterReportsChange(); closeSheet(); toast('Signalement supprimé');
+  };
+}
+function afterReportsChange() { prepReports(); drawReports(); restyle(); graphCache = null; }
+function reportForm(lat, lon) {
+  let type = null;
+  openSheet('<h2>Nouveau signalement' + X + '</h2><div class="chips">' +
+    Object.entries(RTYPES).map(([k, t]) => '<button data-t="' + k + '"><span class="dot" style="background:' + t.c + '"></span><span>' + esc(t.l) + '<br><span class="small">' + esc(t.d) + '</span></span></button>').join('') +
+    '</div><label for="rc">Commentaire (optionnel)</label><textarea id="rc" maxlength="300" placeholder="Ex. : barrière cadenassée, panneau B0 posé en 2026…"></textarea>' +
+    '<p class="small">Le signalement agit sur les chemins à moins de 30 m. ' + (sbOn() ? 'Il sera partagé avec les autres utilisateurs.' : 'Partage non configuré : il reste sur ce téléphone (Réglages pour partager).') + '</p>' +
+    '<button class="pri" id="rs" style="width:100%">Enregistrer</button>');
+  for (const b of document.querySelectorAll('.chips button')) b.onclick = () => { type = b.dataset.t; document.querySelectorAll('.chips button').forEach(x => x.classList.toggle('sel', x === b)); };
+  $('#rs').onclick = async () => {
+    if (!type) { toast('Choisis un type de signalement'); return; }
+    const r = { id: uid(), lat: +lat.toFixed(6), lon: +lon.toFixed(6), type, comment: $('#rc').value.trim().slice(0, 300), author: S.pseudo || 'Anonyme', created_at: new Date().toISOString(), mine: true, synced: false };
+    reports.push(r); await saveReport(r); afterReportsChange(); closeSheet(); toast('Signalement enregistré');
+    syncReports();
+  };
+}
+// Partage via Supabase (optionnel)
+const sbOn = () => !!(S.sbUrl && S.sbKey);
+async function sb(method, q, body) {
+  const r = await fetch(S.sbUrl.replace(/\/+$/, '') + '/rest/v1/reports' + (q || ''), {
+    method, headers: { apikey: S.sbKey, Authorization: 'Bearer ' + S.sbKey, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (!r.ok) throw new Error('Partage : erreur ' + r.status);
+  return method === 'GET' ? r.json() : null;
+}
+let syncing = false;
+async function syncReports(verbose) {
+  if (!sbOn() || !navigator.onLine || syncing) return;
+  syncing = true;
+  try {
+    for (const r of reports.filter(x => x.mine && !x.synced)) {
+      await sb('POST', '', { id: r.id, lat: r.lat, lon: r.lon, type: r.type, comment: r.comment, author: r.author, created_at: r.created_at });
+      r.synced = true; await saveReport(r);
+    }
+    const remote = await sb('GET', '?select=id,lat,lon,type,comment,author,created_at&order=created_at.desc&limit=5000');
+    const mine = new Map(reports.filter(r => r.mine).map(r => [r.id, r]));
+    const next = reports.filter(r => r.mine || r.imported);
+    const seen = new Set(next.map(r => r.id));
+    for (const x of remote) if (!seen.has(x.id) && RTYPES[x.type]) next.push(Object.assign({}, x, { synced: true, mine: mine.has(x.id) }));
+    // les signalements des autres supprimés à distance disparaissent
+    await idb('reports', 'readwrite', st => { st.clear(); for (const r of next) st.put(r); });
+    reports = next; afterReportsChange();
+    if (verbose) toast(remote.length + ' signalements partagés chargés');
+  } catch (e) { if (verbose) toast(e.message || 'Partage indisponible', 4000); }
+  finally { syncing = false; }
+}
+
+// ---------- Dessin des chemins ----------
+const drawn = new Map();
+const COL = { vert: '#1f9d49', orange: '#f08c00', rouge: '#d6332a' };
+function styleFor(w) {
+  const a = Core.applyReports(w, repPrep);
+  w._st = a;
+  const z = map.getZoom(), wt = z >= 16 ? 6 : z >= 14 ? 4.5 : 3;
+  if (a.kind === 'road') return a.st === 'vert' ? null : { color: COL[a.st], weight: wt - 1, opacity: 0.9, dashArray: '2 6' };
+  if (a.kind === 'foot') return { color: COL[a.st], weight: Math.max(2, wt - 2), opacity: 0.85, dashArray: '6 6' };
+  return { color: COL[a.st], weight: wt, opacity: 0.92 };
+}
+function drawWay(w) {
+  if (drawn.has(w.id)) return;
+  const st = styleFor(w);
+  if (!st) { drawn.set(w.id, null); return; }
+  const segs = []; let cur = [];
+  for (const g of w.geom) { if (g) cur.push(g); else if (cur.length) { segs.push(cur); cur = []; } }
+  if (cur.length) segs.push(cur);
+  const pl = L.polyline(segs, Object.assign({ renderer: canvas, interactive: true, lineCap: 'round' }, st));
+  pl.on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); showWay(w, ev.latlng); });
+  pl.addTo(chemins);
+  drawn.set(w.id, pl);
+}
+function restyle() {
+  for (const [id, pl] of drawn) {
+    const w = ways.get(id); if (!w) continue;
+    const st = styleFor(w);
+    if (pl && st) pl.setStyle(st);
+    else if (pl && !st) { chemins.removeLayer(pl); drawn.delete(id); }
+    else if (!pl && st) { drawn.delete(id); drawWay(w); }
+  }
+}
+function drawCells(keys) {
+  for (const k of keys) { const c = cells.get(k); if (!c) continue; for (const id of c.ids) drawWay(ways.get(id)); }
+  if (map.getZoom() >= 14) for (const k of keys) { const c = cells.get(k); if (!c) continue; for (const id of c.bids) drawBarrier(id); }
+}
+const drawnB = new Set();
+function drawBarrier(id) {
+  if (drawnB.has(id)) return; const b = barriers.get(id); if (!b) return;
+  const eff = Core.barrierEffect(b.tags); if (!eff.block && !eff.penalty) return;
+  drawnB.add(id);
+  L.circleMarker([b.lat, b.lon], { renderer: canvas, radius: 5, color: '#111', weight: 2, fillColor: eff.block ? '#d6332a' : '#def503', fillOpacity: 1 })
+    .on('click', ev => { L.DomEvent.stop(ev); openSheet('<h2>' + esc(eff.why) + X + '</h2><p class="small">Donnée OpenStreetMap (barrier=' + esc(b.tags.barrier) + ').' + (eff.block ? ' L\'itinéraire évite ce point.' : ' L\'itinéraire peut passer, avec une pénalité.') + '</p><a href="https://www.openstreetmap.org/node/' + id + '" target="_blank" rel="noopener">Voir sur OpenStreetMap</a>'); })
+    .addTo(barrierLayer);
+}
+let viewT;
+async function refreshView() {
+  const z = map.getZoom();
+  $('#zoomhint').style.display = z < MINZ ? 'block' : 'none';
+  if (z < MINZ) { map.removeLayer(chemins); map.removeLayer(barrierLayer); return; }
+  if (!map.hasLayer(chemins)) chemins.addTo(map);
+  if (z >= 14) { if (!map.hasLayer(barrierLayer)) barrierLayer.addTo(map); } else map.removeLayer(barrierLayer);
+  const b = map.getBounds();
+  const keys = keysFor(b.getSouth(), b.getWest(), b.getNorth(), b.getEast());
+  if (keys.length > 16) return;
+  const missing = keys.filter(k => !cells.has(k));
+  drawCells(keys.filter(k => cells.has(k)));
+  if (missing.length) {
+    toast('Chargement des chemins…', 0);
+    const r = await ensureCells(missing);
+    hideToast();
+    if (r.fail) toast(navigator.onLine ? (lastLoadError || 'Chargement impossible') + ' : déplace un peu la carte pour réessayer' : 'Hors ligne : zone non téléchargée', 5000);
+    drawCells(missing);
+  }
+}
+let lastZ = map.getZoom();
+map.on('moveend', () => {
+  clearTimeout(viewT); viewT = setTimeout(refreshView, 250);
+  const z = map.getZoom();
+  if ((z >= 14) !== (lastZ >= 14) || (z >= 16) !== (lastZ >= 16)) restyle();
+  lastZ = z;
+  S.center = [map.getCenter().lat, map.getCenter().lng]; saveS();
+});
+
+function showWay(w, ll) {
+  const a = w._st || Core.applyReports(w, repPrep);
+  const lbl = { vert: 'Probablement autorisé', orange: 'Statut incertain', rouge: a.p <= 5 ? 'Interdit' : 'Très probablement interdit' }[a.st];
+  const t = w.tags;
+  const info = [t.name, t.tracktype ? 'type ' + t.tracktype.replace('grade', '') + '/5' : '', t.surface ? 'surface : ' + t.surface : ''].filter(Boolean).join(' · ');
+  openSheet('<h2>' + lbl + X + '</h2><div class="prob" style="color:' + COL[a.st] + '">' + a.p + ' %</div><div class="small">probabilité estimée que la moto homologuée y soit autorisée</div>' +
+    '<div class="bar2"><span style="width:' + a.p + '%;background:' + COL[a.st] + '"></span></div>' +
+    (info ? '<p>' + esc(info) + '</p>' : '') + '<ul class="reasons">' + a.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' +
+    '<p class="small">Le panneau sur place fait toujours foi (B0, B7b, arrêté municipal, propriété privée).</p>' +
+    '<div class="row"><button class="pri" id="wGo">Aller ici</button><button id="wRep">Signaler ici</button></div>' +
+    '<p><a href="https://www.openstreetmap.org/way/' + w.id + '" target="_blank" rel="noopener">Voir ou corriger dans OpenStreetMap</a></p>');
+  $('#wGo').onclick = () => { setPoint(R.pts.length - 1, { lat: ll.lat, lon: ll.lng, label: w.tags.name || 'Point sur la carte' }); routePanel(); };
+  $('#wRep').onclick = () => reportForm(ll.lat, ll.lng);
+}
+
+// ---------- Recherche ----------
+let qT;
+$('#q').addEventListener('input', () => {
+  clearTimeout(qT);
+  const v = $('#q').value.trim();
+  if (v.length < 3) { $('#results').style.display = 'none'; return; }
+  qT = setTimeout(() => geocode(v), 350);
+});
+async function geocode(v) {
+  const c = map.getCenter();
+  const qs = '?q=' + encodeURIComponent(v) + '&limit=6&lat=' + c.lat.toFixed(4) + '&lon=' + c.lng.toFixed(4);
+  let feats = [];
+  for (const base of ['https://data.geopf.fr/geocodage/search', 'https://api-adresse.data.gouv.fr/search/']) {
+    try { const r = await fetch(base + qs); if (r.ok) { feats = (await r.json()).features || []; break; } } catch (e) {}
+  }
+  const box = $('#results');
+  box.innerHTML = feats.length ? feats.map((f, i) => '<button data-i="' + i + '">' + esc(f.properties.label) + '<br><span class="small">' + esc(f.properties.context || '') + '</span></button>').join('') : '<div style="padding:12px" class="small">' + (navigator.onLine ? 'Aucun résultat' : 'Recherche indisponible hors ligne') + '</div>';
+  box.style.display = 'block';
+  box.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const f = feats[+b.dataset.i], [lo, la] = f.geometry.coordinates;
+    box.style.display = 'none'; $('#q').blur();
+    map.setView([la, lo], 15);
+    placeMenu(la, lo, f.properties.label);
+  });
+}
+map.on('click', ev => { $('#results').style.display = 'none'; if (pick) mapPick(ev.latlng); });
+map.on('contextmenu', ev => placeMenu(ev.latlng.lat, ev.latlng.lng));
+let tempMk;
+function placeMenu(la, lo, label) {
+  if (tempMk) map.removeLayer(tempMk);
+  tempMk = L.circleMarker([la, lo], { radius: 9, color: '#111', weight: 3, fillColor: '#def503', fillOpacity: 1 }).addTo(map);
+  openSheet('<h2>' + esc(label || 'Ce point') + X + '</h2><div class="row"><button class="pri" id="pGo">Aller ici</button><button id="pFrom">Partir d\'ici</button></div><div class="row" style="margin-top:8px"><button id="pVia">Ajouter comme étape</button><button id="pRep">Signaler ici</button></div>');
+  const p = { lat: la, lon: lo, label: label || 'Point sur la carte' };
+  $('#pGo').onclick = () => { setPoint(R.pts.length - 1, p); routePanel(); };
+  $('#pFrom').onclick = () => { setPoint(0, p); routePanel(); };
+  $('#pVia').onclick = () => { R.pts.splice(R.pts.length - 1, 0, p); drawPoints(); routePanel(); };
+  $('#pRep').onclick = () => reportForm(la, lo);
+}
+
+// ---------- Position GPS ----------
+let me = null, meMk = null, meAcc = null, follow = false;
+function meIcon(h) { return L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: '<svg width="34" height="34" viewBox="0 0 34 34" style="transform:rotate(' + (h || 0) + 'deg)"><circle cx="17" cy="17" r="11" fill="#0060de" stroke="#fff" stroke-width="3"/>' + (h != null ? '<path d="M17 3l6 10H11z" fill="#0060de" stroke="#fff" stroke-width="2"/>' : '') + '</svg>' }); }
+function onPos(p) {
+  const c = p.coords;
+  let h = c.heading;
+  if ((h == null || isNaN(h)) && me && Core.dist(me.lat, me.lon, c.latitude, c.longitude) > 4) h = Core.bearing(me.lat, me.lon, c.latitude, c.longitude);
+  else if (h == null || isNaN(h)) h = me ? me.h : null;
+  me = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, h, t: Date.now() };
+  const ll = [me.lat, me.lon];
+  if (!meMk) { meMk = L.marker(ll, { icon: meIcon(h), zIndexOffset: 1000, interactive: false }).addTo(map); meAcc = L.circle(ll, { radius: c.accuracy, weight: 1, color: '#0060de', fillOpacity: 0.08, interactive: false }).addTo(map); }
+  else { meMk.setLatLng(ll); meMk.setIcon(meIcon(h)); meAcc.setLatLng(ll).setRadius(c.accuracy); }
+  if (follow) map.setView(ll, Math.max(map.getZoom(), NAV.on ? 17 : 15), { animate: true });
+  if (NAV.on) navUpdate();
+}
+let watchId = null;
+function startWatch() {
+  if (watchId != null || !navigator.geolocation) return;
+  watchId = navigator.geolocation.watchPosition(onPos, e => { if (e.code === 1) toast('Autorise la localisation pour ce site dans les réglages du navigateur', 5000); else if (!me) toast('Recherche du signal GPS…', 3000); }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+}
+function getPos() {
+  if (me && Date.now() - me.t < 20000) return Promise.resolve(me);
+  startWatch();
+  return new Promise((res, rej) => {
+    const t0 = Date.now();
+    const iv = setInterval(() => { if (me && me.t >= t0 - 20000) { clearInterval(iv); res(me); } else if (Date.now() - t0 > 20000) { clearInterval(iv); rej(new Error('Position GPS introuvable')); } }, 300);
+  });
+}
+$('#bLocate').onclick = async () => {
+  follow = true; $('#bLocate').classList.add('on');
+  try { const p = await getPos(); map.setView([p.lat, p.lon], 16); } catch (e) { toast(e.message); }
+};
+map.on('dragstart', () => { follow = false; $('#bLocate').classList.remove('on'); });
+
+// ---------- Itinéraire ----------
+const R = { pts: [{ gps: true, label: 'Ma position' }, null], res: null, graph: null, graphKeys: '' };
+let pick = null; // {kind:'pt', i} | {kind:'report'}
+let graphCache = null;
+function setPoint(i, p) { R.pts[i] = p; drawPoints(); }
+function drawPoints() {
+  pointLayer.clearLayers();
+  R.pts.forEach((p, i) => {
+    if (!p || p.gps) return;
+    const lbl = i === 0 ? 'A' : i === R.pts.length - 1 ? 'B' : String(i);
+    L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: '<div style="width:30px;height:30px;border-radius:50%;background:#def503;border:3px solid #111;display:grid;place-items:center;font-weight:800;color:#111">' + lbl + '</div>' }), draggable: true })
+      .on('dragend', ev => { const ll = ev.target.getLatLng(); R.pts[i] = { lat: ll.lat, lon: ll.lng, label: 'Point déplacé' }; if (R.res) computeRoute(); })
+      .addTo(pointLayer);
+  });
+}
+function mapPick(ll) {
+  const p = pick; pick = null;
+  if (!p) return;
+  if (p.kind === 'report') { reportForm(ll.lat, ll.lng); return; }
+  setPoint(p.i, { lat: ll.lat, lon: ll.lng, label: 'Point sur la carte' });
+  routePanel();
+}
+function routePanel() {
+  if (tempMk) { map.removeLayer(tempMk); tempMk = null; }
+  const n = R.pts.length;
+  const rows = R.pts.map((p, i) => {
+    const b = i === 0 ? 'A' : i === n - 1 ? 'B' : String(i);
+    const lab = p ? (p.gps ? 'Ma position (GPS)' : p.label) : (i === n - 1 ? 'Choisir l\'arrivée' : 'Choisir');
+    return '<div class="pt"><b>' + b + '</b><div class="v' + (pick && pick.i === i ? ' pick' : '') + '">' + esc(lab) + '</div><button data-map="' + i + '" aria-label="Choisir sur la carte">Carte</button>' +
+      (i === 0 ? '<button data-gps="0" aria-label="Ma position">GPS</button>' : (i < n - 1 ? '<button data-del="' + i + '" aria-label="Retirer l\'étape">✕</button>' : '<button data-swap aria-label="Inverser">⇅</button>')) + '</div>';
+  }).join('');
+  let res = '';
+  if (R.res && !R.res.error) {
+    const r = R.res, L0 = r.length || 1, sh = r.share;
+    const offPct = Math.round((sh.vert + sh.orange) / L0 * 100);
+    res = '<hr><div class="stat"><div><strong>' + fmtD(r.length) + '</strong>distance</div><div><strong>' + offPct + ' %</strong>de chemins</div><div><strong>' + Math.round(r.length / 1000 / 25 * 60) + ' min</strong>≈ à 25 km/h</div></div>' +
+      '<div class="mix"><span style="width:' + sh.vert / L0 * 100 + '%;background:#1f9d49"></span><span style="width:' + sh.orange / L0 * 100 + '%;background:#f08c00"></span><span style="width:' + sh.route / L0 * 100 + '%;background:#7d858c"></span></div>' +
+      '<div class="small">vert : chemins probablement autorisés · orange : incertains · gris : routes</div>' +
+      routeNote(r) +
+      '<button class="pri" id="rNav" style="width:100%;margin-top:12px;min-height:56px;font-size:19px">Démarrer le guidage</button>' +
+      '<div class="row" style="margin-top:8px"><button id="rSave">' + (R.savedId ? 'Enregistré ✓' : 'Enregistrer') + '</button><button id="rGpx">GPX</button><button id="rOff">Hors ligne</button></div>';
+  } else if (R.res && R.res.error) res = '<p style="color:#ffb4ab">' + esc(R.res.error) + '</p>';
+  openSheet('<h2>Itinéraire' + X + '</h2><button class="ghost" id="rSaved" style="width:100%;margin-bottom:10px">Mes itinéraires</button>' + rows +
+    '<button class="ghost" id="rAdd" style="width:100%;margin:4px 0 6px">+ Ajouter une étape</button>' +
+    '<label for="rPref">Priorité aux chemins : <b id="rPrefL"></b></label><input type="range" id="rPref" min="1" max="5" step="1" value="' + S.pref + '">' +
+    '<div class="toggle"><span>Passer aussi par les chemins incertains (orange)</span><input type="checkbox" id="rUnc"' + (S.uncertain ? ' checked' : '') + '></div>' +
+    '<button class="pri" id="rGo" style="width:100%;min-height:52px">Calculer l\'itinéraire</button>' + res);
+  const prefL = ['', 'le plus direct', 'quelques chemins', 'équilibré', 'beaucoup de chemins', 'maximum de chemins'];
+  $('#rPrefL').textContent = prefL[S.pref];
+  $('#rPref').oninput = e => { S.pref = +e.target.value; $('#rPrefL').textContent = prefL[S.pref]; saveS(); graphCache = null; };
+  $('#rUnc').onchange = e => { S.uncertain = e.target.checked; saveS(); graphCache = null; };
+  document.querySelectorAll('[data-map]').forEach(b => b.onclick = () => { pick = { kind: 'pt', i: +b.dataset.map }; $('#sheet').classList.remove('open'); toast('Touche la carte pour placer le point', 4000); });
+  document.querySelectorAll('[data-gps]').forEach(b => b.onclick = () => { setPoint(0, { gps: true, label: 'Ma position' }); routePanel(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { R.pts.splice(+b.dataset.del, 1); drawPoints(); routePanel(); });
+  const sw = $('[data-swap]'); if (sw) sw.onclick = () => { R.pts.reverse(); if (!R.pts[R.pts.length - 1] || R.pts[R.pts.length - 1].gps) { /* GPS ne peut être qu'au départ */ R.pts[R.pts.length - 1] = null; } drawPoints(); routePanel(); };
+  $('#rAdd').onclick = () => { R.pts.splice(R.pts.length - 1, 0, null); routePanel(); };
+  $('#rGo').onclick = computeRoute;
+  const nv = $('#rNav'); if (nv) nv.onclick = startNav;
+  const gx = $('#rGpx'); if (gx) gx.onclick = () => exportGpx();
+  const sv = $('#rSave'); if (sv) sv.onclick = () => { if (!R.savedId) saveForm(); };
+  $('#rSaved').onclick = savedPanel;
+  const of = $('#rOff'); if (of) of.onclick = prepRouteOffline;
+}
+$('#bRoute').onclick = routePanel;
+
+async function resolvePts() {
+  const out = [];
+  for (let i = 0; i < R.pts.length; i++) {
+    const p = R.pts[i];
+    if (!p) { if (i > 0 && i < R.pts.length - 1) continue; throw new Error(i === 0 ? 'Choisis un point de départ' : 'Choisis une arrivée'); }
+    if (p.gps) { const m = await getPos(); out.push([m.lat, m.lon]); } else out.push([p.lat, p.lon]);
+  }
+  return out;
+}
+async function graphFor(pts, level) {
+  let s = 90, w = 180, n = -90, e = -180;
+  for (const [la, lo] of pts) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
+  const pad = Math.max(0.03, (n - s + e - w) * 0.15);
+  const keys = keysFor(s - pad, w - pad, n + pad, e + pad);
+  if (keys.length > 90) throw new Error('Trajet trop long pour un seul calcul : ajoute des étapes plus proches ou découpe la sortie.');
+  const missing = keys.filter(k => !cells.has(k));
+  if (missing.length) {
+    const r = await ensureCells(missing, (d, t) => toast('Chargement des chemins ' + d + '/' + t + '…', 0));
+    hideToast();
+    if (r.fail) throw new Error(navigator.onLine ? (lastLoadError || 'Chargement impossible') + ' : les chemins de cette zone n\'ont pas pu être chargés. Réessaie dans une minute (le serveur public OpenStreetMap est parfois saturé).' : 'Hors ligne : cette zone n\'a pas été téléchargée.');
+  }
+  const sig = keys.join(',') + '|' + S.pref + S.uncertain + level + '|' + reports.length;
+  if (graphCache && graphCache.sig === sig) return graphCache.g;
+  const ids = new Set(); const bars = new Map();
+  for (const k of keys) { const c = cells.get(k); if (!c) continue; c.ids.forEach(i => ids.add(i)); c.bids.forEach(i => { const b = barriers.get(i); if (b) bars.set(i, b.tags); }); }
+  const list = []; for (const i of ids) list.push(ways.get(i));
+  const g = Core.buildGraph(list, bars, reports, { pref: S.pref, uncertain: S.uncertain, level });
+  graphCache = { sig, g };
+  return g;
+}
+// Toujours fournir un itinéraire : chemins verts + routes, puis chemins incertains, puis (dernier recours) voies interdites signalées
+async function routeWithFallback(pts) {
+  let best = null;
+  for (let level = 0; level <= 2; level++) {
+    if (level === 1 && S.uncertain) continue;
+    if (level === 2 && best) break; // voies interdites seulement si aucun autre passage n'existe
+    const g = await graphFor(pts, level);
+    await sleep(10);
+    const r = Core.route(g, pts);
+    if (!r.error) { r.level = level; if (!best || r.maxSnap < best.r.maxSnap - 50) best = { r, g }; if (r.maxSnap <= 150) break; }
+    else if (!best && level === 2) return { r, g };
+  }
+  return best;
+}
+async function computeRoute() {
+  try {
+    const pts = await resolvePts();
+    toast('Calcul de l\'itinéraire…', 0);
+    await sleep(30);
+    const { r, g } = await routeWithFallback(pts);
+    hideToast();
+    R.res = r; R.graph = g; R.ptsResolved = pts; R.savedId = null;
+    drawRoute();
+    if (!r.error && !NAV.on) map.fitBounds(L.latLngBounds(r.coords), { paddingTopLeft: [20, 80], paddingBottomRight: [20, 320] });
+  } catch (e) { hideToast(); R.res = { error: e.message }; }
+  if (!NAV.on) routePanel();
+}
+function drawRoute() {
+  routeLayer.clearLayers();
+  const r = R.res; if (!r || r.error) return;
+  L.polyline(r.coords, { color: '#fff', weight: 11, opacity: 0.95, interactive: false }).addTo(routeLayer);
+  L.polyline(r.coords, { color: '#1546d1', weight: 6, opacity: 1, interactive: false }).addTo(routeLayer);
+  const seg = r.seg || '';
+  for (const [ch, col] of [['o', '#f08c00'], ['r', '#d6332a']]) {
+    let cur = null;
+    for (let j = 1; j < r.coords.length; j++) {
+      if (seg[j] === ch) { if (!cur) cur = [r.coords[j - 1]]; cur.push(r.coords[j]); }
+      else if (cur) { L.polyline(cur, { color: col, weight: 6, dashArray: '8 8', interactive: false }).addTo(routeLayer); cur = null; }
+    }
+    if (cur) L.polyline(cur, { color: col, weight: 6, dashArray: '8 8', interactive: false }).addTo(routeLayer);
+  }
+  for (const gp of r.gaps || []) L.polyline(gp, { color: '#1546d1', weight: 3, dashArray: '2 8', interactive: false }).addTo(routeLayer);
+}
+function routeNote(r) {
+  if (!r || r.error) return '';
+  const out = [];
+  if (r.level === 1) out.push('Pas de passage par les seuls chemins verts et routes : l\'itinéraire emprunte des chemins incertains (pointillés orange).');
+  if (r.level === 2 && r.share.rouge > 0) out.push('Attention : aucun passage autorisé trouvé. L\'itinéraire emprunte ' + fmtD(r.share.rouge) + ' de voie probablement interdite (pointillés rouges). Vérifie sur place ou déplace une étape.');
+  if (r.maxSnap > 250) out.push('Un point est à ' + fmtD(r.maxSnap) + ' du chemin ou de la route le plus proche (trait pointillé fin).');
+  return out.map(t => '<p class="note">' + esc(t) + '</p>').join('');
+}
+function gpxOf(coords, name) {
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="ROCCODURO" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>' + esc(name) + '</name></metadata><trk><name>' + esc(name) + '</name><trkseg>' +
+    coords.map(c => '<trkpt lat="' + c[0].toFixed(6) + '" lon="' + c[1].toFixed(6) + '"/>').join('') + '</trkseg></trk></gpx>';
+}
+function fileName(n) { return (n || 'itineraire').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 _.-]+/g, ' ').trim().replace(/\s+/g, '-').slice(0, 60) || 'itineraire'; }
+function exportGpx(rec) {
+  const r = rec && rec.res ? rec.res : R.res; if (!r || r.error) return;
+  const name = rec && rec.name ? rec.name : 'ROCCODURO ' + new Date().toLocaleDateString('fr-FR');
+  shareFile(new File([gpxOf(r.coords, name)], fileName(name) + '.gpx', { type: 'application/gpx+xml' }));
+}
+
+// ---------- Itinéraires enregistrés ----------
+function defaultName() {
+  const d = new Date(), r = R.res;
+  return 'Sortie du ' + d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) + (r ? ' – ' + fmtD(r.length) : '');
+}
+async function saveRoute(name, auto) {
+  const r = R.res; if (!r || r.error) return null;
+  const rec = {
+    id: R.savedId || uid(), name: name || defaultName(), created_at: new Date().toISOString(), auto: !!auto,
+    pts: R.ptsResolved, labels: R.pts.map(p => p ? (p.gps ? 'Ma position au départ' : p.label) : ''),
+    res: { coords: r.coords.map(c => [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6]), cum: r.cum, seg: r.seg, share: r.share, length: r.length, instructions: r.instructions, level: r.level, gaps: r.gaps, maxSnap: r.maxSnap }
+  };
+  await idb('routes', 'readwrite', st => st.put(rec));
+  R.savedId = rec.id;
+  if (auto) { // garde les 20 derniers itinéraires automatiques
+    const all = ((await idb('routes', 'readonly', st => st.getAll())) || []).filter(x => x.auto).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    for (const x of all.slice(20)) await idb('routes', 'readwrite', st => st.delete(x.id));
+  }
+  return rec;
+}
+function openRoute(rec) {
+  R.res = Object.assign({}, rec.res); R.graph = null; R.ptsResolved = rec.pts; R.savedId = rec.id;
+  R.pts = rec.pts.map((p, i) => ({ lat: p[0], lon: p[1], label: rec.labels[i] || (i === 0 ? 'Départ' : 'Point') }));
+  drawPoints(); drawRoute();
+  map.fitBounds(L.latLngBounds(R.res.coords), { paddingTopLeft: [20, 80], paddingBottomRight: [20, 320] });
+  routePanel();
+}
+async function savedPanel() {
+  const all = ((await idb('routes', 'readonly', st => st.getAll())) || []).sort((a, b) => (a.auto - b.auto) || b.created_at.localeCompare(a.created_at));
+  const item = rec => {
+    const L0 = rec.res.length || 1, off = Math.round((rec.res.share.vert + rec.res.share.orange) / L0 * 100);
+    return '<div class="saved"><button class="sv-open" data-id="' + esc(rec.id) + '"><b>' + esc(rec.name) + '</b><span class="small">' + new Date(rec.created_at).toLocaleDateString('fr-FR') + ' · ' + fmtD(rec.res.length) + ' · ' + off + ' % de chemins</span></button>' +
+      '<button class="sv-gpx" data-id="' + esc(rec.id) + '" aria-label="Exporter en GPX">GPX</button><button class="sv-del" data-id="' + esc(rec.id) + '" aria-label="Supprimer">✕</button></div>';
+  };
+  const named = all.filter(x => !x.auto), auto = all.filter(x => x.auto);
+  openSheet('<h2>Mes itinéraires' + X + '</h2>' +
+    (all.length ? '' : '<p class="small">Aucun itinéraire pour l\'instant. Calcule un itinéraire puis appuie sur « Enregistrer ». Ceux que tu suis en guidage sont aussi gardés automatiquement.</p>') +
+    (named.length ? '<p class="lbl">Enregistrés</p>' + named.map(item).join('') : '') +
+    (auto.length ? '<p class="lbl">Derniers guidages</p>' + auto.map(item).join('') : '') +
+    '<button class="ghost" id="svBack" style="width:100%;margin-top:10px">Retour à l\'itinéraire</button>');
+  const byId = id => all.find(x => x.id === id);
+  document.querySelectorAll('.sv-open').forEach(b => b.onclick = () => openRoute(byId(b.dataset.id)));
+  document.querySelectorAll('.sv-gpx').forEach(b => b.onclick = () => exportGpx(byId(b.dataset.id)));
+  document.querySelectorAll('.sv-del').forEach(b => b.onclick = async () => {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Sûr ?'; return; }
+    await idb('routes', 'readwrite', st => st.delete(b.dataset.id));
+    if (R.savedId === b.dataset.id) R.savedId = null;
+    savedPanel();
+  });
+  $('#svBack').onclick = routePanel;
+}
+function saveForm() {
+  openSheet('<h2>Enregistrer l\'itinéraire' + X + '</h2><label for="svN">Nom</label><input type="text" id="svN" maxlength="60" value="' + esc(defaultName()) + '">' +
+    '<button class="pri" id="svOk" style="width:100%;margin-top:12px">Enregistrer</button>');
+  $('#svOk').onclick = async () => { await saveRoute($('#svN').value.trim(), false); toast('Itinéraire enregistré'); routePanel(); };
+}
+async function shareFile(f) {
+  try { if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: f.name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+
+// ---------- Navigation en temps réel ----------
+const NAV = { on: false, idx: 0, along: 0, off: 0, said: {}, wake: null, wpAlong: [], lastReroute: 0 };
+const ARROWS = {
+  droite: 'M7 20v-7a4 4 0 0 1 4-4h8m-4-4 4 4-4 4', gauche: 'M17 20v-7a4 4 0 0 0-4-4H5m4-4-4 4 4 4',
+  'leger-droite': 'M9 21v-7l8-8m-6 0h6v6', 'leger-gauche': 'M15 21v-7L7 6m6 0H7v6',
+  demi: 'M8 21V10a4 4 0 0 1 8 0v6m-4-3 4 4 4-4', depart: 'M12 20V4m-6 6 6-6 6 6', arrivee: 'M6 21V4h12l-2 4 2 4H6', droit: 'M12 20V4m-6 6 6-6 6 6'
+};
+function say(t) {
+  if (!S.voice || !window.speechSynthesis) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+}
+function wpAlongs(r, pts) {
+  const out = []; let from = 0;
+  for (let k = 1; k < pts.length; k++) {
+    let best = from, bd = Infinity;
+    for (let j = from; j < r.coords.length; j++) { const d = Core.dist(pts[k][0], pts[k][1], r.coords[j][0], r.coords[j][1]); if (d < bd) { bd = d; best = j; } }
+    out.push(r.cum[best]); from = best;
+  }
+  return out;
+}
+async function startNav() {
+  if (!R.res || R.res.error) return;
+  if (!R.savedId) saveRoute('Guidage du ' + new Date().toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' – ' + fmtD(R.res.length), true).catch(() => {});
+  say('Guidage démarré'); // débloque la voix (geste utilisateur requis sur iPhone)
+  NAV.on = true; NAV.idx = 0; NAV.along = 0; NAV.off = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(R.res, R.ptsResolved);
+  closeSheet(); document.body.classList.add('navon'); $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
+  follow = true; startWatch();
+  try { if (navigator.wakeLock) { NAV.wake = await navigator.wakeLock.request('screen'); } } catch (e) {}
+  if (me) navUpdate();
+}
+document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
+function stopNav() {
+  NAV.on = false; document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = S.legend === false ? 'none' : '';
+  try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+$('#navStop').onclick = stopNav;
+$('#navRep').onclick = () => { if (me) reportForm(me.lat, me.lon); };
+async function navUpdate() {
+  const r = R.res; if (!r || r.error || !me) return;
+  const loc = Core.locate(r.coords, r.cum, me.lat, me.lon, NAV.idx);
+  if (loc.d < 60 || NAV.along === 0) { NAV.idx = loc.idx; NAV.along = loc.along; }
+  // Hors itinéraire ?
+  if (loc.d > 45 && (me.acc || 0) < 40) NAV.off++; else NAV.off = 0;
+  if (NAV.off >= 3 && Date.now() - NAV.lastReroute > 15000) {
+    NAV.lastReroute = Date.now(); NAV.off = 0;
+    const rest = R.ptsResolved.slice(1).filter((p, k) => NAV.wpAlong[k] > NAV.along + 30);
+    if (!rest.length) rest.push(R.ptsResolved[R.ptsResolved.length - 1]);
+    const pts = [[me.lat, me.lon]].concat(rest);
+    say('Recalcul');
+    $('#navText').textContent = 'Recalcul de l\'itinéraire…';
+    try {
+      const { r: nr, g } = await routeWithFallback(pts);
+      if (!nr.error) { R.res = nr; R.graph = g; R.ptsResolved = pts; NAV.idx = 0; NAV.along = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(nr, pts); drawRoute(); return navUpdate(); }
+      $('#navText').textContent = nr.error;
+    } catch (e) { $('#navText').textContent = e.message; }
+    return;
+  }
+  const left = Math.max(0, r.length - NAV.along);
+  const next = r.instructions.find(i => i.at > NAV.along + 3) || r.instructions[r.instructions.length - 1];
+  const dn = Math.max(0, next.at - NAV.along);
+  $('#navArrow').innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="' + (ARROWS[next.type] || ARROWS.droit) + '"/></svg>';
+  $('#navDist').textContent = fmtD(dn);
+  $('#navText').textContent = next.text;
+  $('#navLeft').textContent = fmtD(left);
+  const sp = me.speed != null && !isNaN(me.speed) ? me.speed * 3.6 : null;
+  $('#navSpeed').textContent = sp != null ? Math.round(sp) : '–';
+  const eta = new Date(Date.now() + left / (Math.max(sp || 0, 20) / 3.6) * 1000);
+  $('#navEta').textContent = eta.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const key = next.at.toFixed(0);
+  if (next.type === 'arrivee' && left < 30) { if (!NAV.said.end) { NAV.said.end = 1; say('Vous êtes arrivé'); } }
+  else if (dn < 45 && !NAV.said[key + 'n']) { NAV.said[key + 'n'] = 1; say(next.text); }
+  else if (dn < 250 && dn > 120 && !NAV.said[key + 'f']) { NAV.said[key + 'f'] = 1; say('Dans ' + Math.round(dn / 50) * 50 + ' mètres, ' + next.text.charAt(0).toLowerCase() + next.text.slice(1)); }
+  const ch = (r.seg || '')[Math.min((r.seg || '').length - 1, NAV.idx + 1)];
+  const wn = $('#navWarn');
+  wn.style.display = ch === 'o' || ch === 'r' ? 'block' : 'none';
+  wn.textContent = ch === 'r' ? 'Voie probablement interdite : vérifie la signalisation' : 'Tu roules sur un chemin au statut incertain';
+  wn.style.background = ch === 'r' ? '#d6332a' : '#f08c00'; wn.style.color = ch === 'r' ? '#fff' : '#1a1a1a';
+}
+
+// ---------- Signaler ----------
+$('#bReport').onclick = () => {
+  openSheet('<h2>Signaler' + X + '</h2><p>Une barrière, un panneau d\'interdiction, un chemin vérifié ouvert ? Ton signalement corrige la carte et le calcul d\'itinéraire.</p>' +
+    '<div class="row"><button class="pri" id="rpGps">À ma position</button><button id="rpMap">Toucher la carte</button></div>' +
+    '<p class="small">' + reports.length + ' signalement(s) chargé(s). ' + (sbOn() ? 'Partage activé.' : 'Partage non configuré (voir Réglages).') + '</p>');
+  $('#rpGps').onclick = async () => { try { const p = await getPos(); reportForm(p.lat, p.lon); } catch (e) { toast(e.message); } };
+  $('#rpMap').onclick = () => { pick = { kind: 'report' }; $('#sheet').classList.remove('open'); toast('Touche la carte à l\'endroit concerné', 4000); };
+};
+
+// ---------- Départements (fichiers préparés chaque semaine, sans serveur OSM) ----------
+const DEPS = { idx: null };
+const depsInstalled = () => S.deps || {};
+async function depIndex(force) {
+  if (DEPS.idx && !force) return DEPS.idx;
+  try { const r = await fetch('data/index.json', { cache: 'no-cache' }); if (r.ok) DEPS.idx = await r.json(); } catch (e) {}
+  return DEPS.idx;
+}
+async function fetchWithProgress(url, onProg) {
+  const r = await fetch(url, { cache: 'no-cache' });
+  if (!r.ok) throw new Error('Fichier indisponible (' + r.status + ')');
+  if (!r.body || !r.body.getReader) return r.json();
+  const rd = r.body.getReader(); const parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onProg && onProg(n); }
+  const all = new Uint8Array(n); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+  return JSON.parse(new TextDecoder().decode(all));
+}
+async function installDep(code, onProg) {
+  const d = await fetchWithProgress('data/dep-' + code + '.json', onProg);
+  if (d.dlat !== DLAT || d.dlon !== DLON) throw new Error('Format de fichier incompatible : mets l\'appli à jour');
+  const W = d.w.map(([i, t, n, enc]) => { const g = new Array(enc.length); let a = 0, b = 0; for (let q = 0; q < enc.length; q += 2) { a += enc[q]; b += enc[q + 1]; g[q] = a / 1e6; g[q + 1] = b / 1e6; } return { i, t, n, g }; });
+  const bars = {};
+  for (const [i, la, lo, t] of d.b) { const k = cellKey(la, lo); (bars[k] = bars[k] || []).push({ i, la, lo, t }); }
+  const t = Date.parse(d.date) || Date.now();
+  const keys = Object.keys(d.c);
+  const dbh = await db();
+  await new Promise((res, rej) => {
+    const tx = dbh.transaction('cells', 'readwrite'); const st = tx.objectStore('cells');
+    for (const k of keys) st.put({ t, src: 'dep', w: d.c[k].map(x => W[x]), b: bars[k] || [] }, k);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+  for (const k of keys) { cells.delete(k); ingest(k, { t, w: d.c[k].map(x => W[x]), b: bars[k] || [] }); }
+  S.deps = Object.assign({}, depsInstalled(), { [code]: { nom: d.nom, date: d.date, cells: keys } }); saveS();
+  graphCache = null;
+  return d;
+}
+async function removeDep(code) {
+  const inst = Object.assign({}, depsInstalled()); const me = inst[code]; if (!me) return;
+  delete inst[code];
+  const keep = new Set(Object.values(inst).flatMap(x => x.cells || []));
+  const del = me.cells.filter(k => !keep.has(k));
+  await idb('cells', 'readwrite', st => { for (const k of del) st.delete(k); });
+  for (const k of del) cells.delete(k);
+  S.deps = inst; saveS(); graphCache = null;
+}
+async function depsPanel(msg) {
+  const idx = await depIndex(true);
+  const inst = depsInstalled();
+  let est = '';
+  try { const q = await navigator.storage.estimate(); est = 'Espace utilisé sur ce téléphone : ' + (q.usage / 1048576).toFixed(0) + ' Mo'; } catch (e) {}
+  const list = idx ? idx.deps : [];
+  const row = d => {
+    const i = inst[d.code], upd = i && i.date < d.date;
+    const st = !i ? 'Non téléchargé · ' + (d.gz / 1048576).toFixed(1).replace('.', ',') + ' Mo' : upd ? 'Mise à jour disponible (' + esc(d.date) + ')' : 'Téléchargé · à jour du ' + new Date(i.date).toLocaleDateString('fr-FR');
+    return '<div class="saved"><div class="sv-open" style="cursor:default"><b>' + esc(d.code) + ' – ' + esc(d.nom) + '</b><span class="small" id="dst' + esc(d.code) + '">' + st + '</span></div>' +
+      (!i || upd ? '<button class="pri" data-dl="' + esc(d.code) + '">' + (upd ? 'Mettre à jour' : 'Télécharger') + '</button>' : '<button disabled>✓</button>') +
+      (i ? '<button data-rm="' + esc(d.code) + '" aria-label="Supprimer">✕</button>' : '<span></span>') + '</div>';
+  };
+  openSheet('<h2>Mes départements' + X + '</h2>' + (msg ? '<p>' + esc(msg) + '</p>' : '') +
+    '<p class="small">Télécharge une fois les chemins de tes départements : ensuite tout marche sur le téléphone, sans réseau et sans attendre de serveur. Les données sont mises à jour chaque semaine.</p>' +
+    (list.length ? list.map(row).join('') : '<p class="note">Liste des départements indisponible' + (navigator.onLine ? '' : ' hors ligne') + '.</p>') +
+    '<p class="small">' + esc(est) + '</p><hr>' +
+    '<details><summary>Autre zone (serveur OpenStreetMap, moins fiable)</summary><p class="small">Pour une zone hors de ces départements, l\'appli charge les chemins à la demande depuis le serveur public OpenStreetMap.</p><button id="dCustom" style="width:100%">Télécharger une zone autour d\'un point</button></details>' +
+    '<button id="dTiles" style="width:100%;margin-top:10px">Garder le fond de carte de l\'écran actuel</button>');
+  document.querySelectorAll('[data-dl]').forEach(b => b.onclick = async () => {
+    const code = b.dataset.dl; const lab = $('#dst' + code);
+    document.querySelectorAll('[data-dl],[data-rm]').forEach(x => x.disabled = true);
+    try {
+      try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+      await installDep(code, n => { if (lab) lab.textContent = 'Téléchargement… ' + (n / 1048576).toFixed(1).replace('.', ',') + ' Mo'; });
+      toast(code + ' prêt, même sans réseau'); refreshView();
+    } catch (e) { toast(e.message || 'Échec du téléchargement', 4000); }
+    depsPanel();
+  });
+  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Sûr ?'; return; }
+    await removeDep(b.dataset.rm); toast('Département supprimé du téléphone'); depsPanel();
+  });
+  $('#dCustom').onclick = offlinePanel;
+  $('#dTiles').onclick = () => { const bb = map.getBounds(); cacheTiles(tilesInBounds(bb, map.getZoom(), Math.min(17, map.getZoom() + 3))); };
+}
+async function checkDepUpdates() {
+  if (!navigator.onLine) return;
+  const idx = await depIndex(true); if (!idx) return;
+  const inst = depsInstalled();
+  if (!Object.keys(inst).length) { setTimeout(() => { if (!$('#sheet').classList.contains('open')) depsPanel('Bienvenue ! Commence par télécharger ton ou tes départements.'); }, 1600); return; }
+  const upd = idx.deps.filter(d => inst[d.code] && inst[d.code].date < d.date);
+  if (upd.length) toast('Mise à jour des chemins disponible : ' + upd.map(d => d.code).join(', ') + ' (bouton Départements)', 5000);
+}
+
+// ---------- Hors ligne ----------
+const OFF = { stop: false, busy: false };
+function zoneKeys() {
+  const [cl, co] = S.zoneCenter || HOME;
+  const r = S.radius, dla = r / 111, dlo = r / (111 * Math.cos(cl * Math.PI / 180));
+  return keysFor(cl - dla, co - dlo, cl + dla, co + dlo).filter(k => {
+    const [s, w, n, e] = cellBox(k);
+    const la = Math.max(s, Math.min(cl, n)), lo = Math.max(w, Math.min(co, e));
+    return Core.dist(cl, co, la, lo) <= r * 1000;
+  });
+}
+async function offlinePanel() {
+  const keys = zoneKeys();
+  const have = (await idb('cells', 'readonly', st => st.getAllKeys())) || [];
+  const hs = new Set(have.map(String));
+  const n = keys.filter(k => hs.has(k)).length;
+  let est = '';
+  try { const q = await navigator.storage.estimate(); est = 'Espace utilisé : ' + (q.usage / 1048576).toFixed(0) + ' Mo'; } catch (e) {}
+  const zc = S.zoneCenter ? 'centre choisi sur la carte' : 'autour d\'Ablis';
+  openSheet('<h2>Hors ligne' + X + '</h2>' +
+    '<p>Télécharge les chemins (avec leur statut) pour calculer et suivre des itinéraires sans réseau.</p>' +
+    '<label for="oR">Zone ' + zc + ' : rayon <b id="oRL">' + S.radius + ' km</b> (≈ 1 h de route à 45 km)</label><input type="range" id="oR" min="10" max="70" step="5" value="' + S.radius + '">' +
+    '<div class="prog"><span id="oP" style="width:' + (keys.length ? n / keys.length * 100 : 0) + '%"></span></div>' +
+    '<div class="small" id="oS">' + n + ' / ' + keys.length + ' cases téléchargées. ' + esc(est) + '</div>' +
+    '<div class="row" style="margin-top:10px"><button class="pri" id="oGo">' + (n && n < keys.length ? 'Reprendre' : n ? 'Mettre à jour' : 'Télécharger la zone') + '</button><button id="oStop">Arrêter</button></div>' +
+    '<div class="row" style="margin-top:8px"><button class="ghost" id="oHere">Centrer la zone ici</button><button class="ghost" id="oHome">Centrer sur Ablis</button></div><hr>' +
+    '<p><b>Fonds de carte</b><br><span class="small">Les fonds IGN/OSM ne sont gardés que pour les secteurs vus ou préparés. Prépare un itinéraire (bouton « Préparer hors ligne ») ou l\'écran actuel.</span></p>' +
+    '<button id="oTiles" style="width:100%">Garder le fond de carte de l\'écran actuel</button><hr>' +
+    '<button class="danger" id="oClear" style="width:100%">Effacer les données hors ligne</button><button class="ghost" id="oBack" style="width:100%;margin-top:8px">Retour à mes départements</button>');
+  $('#oR').oninput = e => { S.radius = +e.target.value; $('#oRL').textContent = S.radius + ' km'; saveS(); };
+  $('#oR').onchange = offlinePanel;
+  $('#oHere').onclick = () => { const c = map.getCenter(); S.zoneCenter = [c.lat, c.lng]; saveS(); offlinePanel(); };
+  $('#oHome').onclick = () => { S.zoneCenter = null; saveS(); offlinePanel(); };
+  $('#oStop').onclick = () => { OFF.stop = true; };
+  $('#oBack').onclick = () => depsPanel();
+  $('#oGo').onclick = async () => {
+    if (OFF.busy) return; OFF.busy = true; OFF.stop = false;
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+    const update = n === keys.length && n > 0;
+    const todo = update ? keys : keys.filter(k => !hs.has(k));
+    let done = 0, fail = 0, i = 0;
+    const tick = () => { const el = $('#oP'), s = $('#oS'); if (el) el.style.width = ((update ? 0 : n) + done) / keys.length * 100 + '%'; if (s) s.textContent = ((update ? 0 : n) + done) + ' / ' + keys.length + ' cases' + (fail ? ' · ' + fail + ' échec(s), relance pour réessayer' : '') + '…'; };
+    const worker = async () => { while (i < todo.length && !OFF.stop) { const k = todo[i++]; const ok = await loadCell(k, update); if (!ok) fail++; done++; tick(); } };
+    await worker();
+    OFF.busy = false;
+    toast(OFF.stop ? 'Téléchargement arrêté' : fail ? 'Terminé avec ' + fail + ' échec(s) : relance' : 'Zone prête hors ligne');
+    graphCache = null; refreshView();
+    if ($('#oS')) offlinePanel();
+  };
+  $('#oTiles').onclick = () => { const b = map.getBounds(); cacheTiles(tilesInBounds(b, map.getZoom(), Math.min(17, map.getZoom() + 3))); };
+  $('#oClear').onclick = async () => {
+    await idb('cells', 'readwrite', st => st.clear());
+    try { await caches.delete('rcd-tiles'); } catch (e) {}
+    S.deps = {}; saveS(); cells.clear(); graphCache = null;
+    toast('Données hors ligne effacées'); offlinePanel();
+  };
+}
+$('#bOffline').onclick = () => depsPanel();
+function tileUrl(x, y, z) {
+  const b = BASES[S.base];
+  return b.url.replace('{s}', 'abc'[(x + y) % 3]).replace('{z}', z).replace('{x}', x).replace('{y}', y);
+}
+function tilesInBounds(b, z0, z1) {
+  const out = [];
+  for (let z = z0; z <= z1; z++) {
+    const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
+    for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) out.push(tileUrl(x, y, z));
+  }
+  return out;
+}
+function tilesAlongRoute(r) {
+  const set = new Set();
+  for (let z = 12; z <= 16; z++) {
+    const buf = z >= 15 ? 1 : 0;
+    for (let j = 0; j < r.coords.length; j += 1) {
+      const p = map.project(L.latLng(r.coords[j]), z).divideBy(256).floor();
+      for (let dx = -buf; dx <= buf; dx++) for (let dy = -buf; dy <= buf; dy++) set.add(tileUrl(p.x + dx, p.y + dy, z));
+    }
+  }
+  return [...set];
+}
+async function cacheTiles(urls) {
+  if (urls.length > 4000) { toast('Zone trop grande (' + urls.length + ' tuiles) : zoome davantage', 3500); return; }
+  let c; try { c = await caches.open('rcd-tiles'); } catch (e) { toast('Stockage indisponible sur ce navigateur'); return; }
+  let done = 0, fail = 0, i = 0;
+  const worker = async () => {
+    while (i < urls.length) {
+      const u = urls[i++];
+      try { if (!(await c.match(u))) { const r = await fetch(u, { mode: 'cors' }); if (r.ok) await c.put(u, r); else fail++; } } catch (e) { fail++; }
+      done++; if (done % 20 === 0) toast('Fond de carte : ' + done + ' / ' + urls.length, 0);
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  toast('Fond de carte gardé (' + (done - fail) + ' tuiles)' + (fail ? ', ' + fail + ' échecs' : ''), 3500);
+}
+async function prepRouteOffline() {
+  const r = R.res; if (!r || r.error) return;
+  await cacheTiles(tilesAlongRoute(r));
+}
+
+// ---------- Réglages ----------
+$('#bSettings').onclick = settingsPanel;
+function settingsPanel() {
+  openSheet('<h2>Réglages' + X + '</h2>' +
+    '<div class="toggle"><span>Guidage vocal</span><input type="checkbox" id="sV"' + (S.voice ? ' checked' : '') + '></div>' +
+    '<label for="sP">Ton pseudo (affiché sur tes signalements)</label><input type="text" id="sP" maxlength="30" value="' + esc(S.pseudo) + '">' +
+    '<hr><p><b>Partager les signalements avec les autres motards</b><br><span class="small">Renseigne l\'adresse et la clé publique (anon) de la base Supabase du groupe. Voir le guide d\'installation fourni avec l\'appli.</span></p>' +
+    '<label for="sU">Adresse du projet</label><input type="url" id="sU" placeholder="https://xxxx.supabase.co" value="' + esc(S.sbUrl) + '">' +
+    '<label for="sK">Clé publique (anon)</label><input type="text" id="sK" value="' + esc(S.sbKey) + '">' +
+    '<button id="sSync" style="width:100%;margin-top:10px">Enregistrer et synchroniser</button>' +
+    '<div class="row" style="margin-top:8px"><button id="sExp">Exporter mes signalements</button><button id="sImp">Importer un fichier</button></div><input type="file" id="sFile" accept=".geojson,.json,application/json" hidden>' +
+    '<hr><p class="small"><b>Rappel :</b> la loi du 3 janvier 1991 (art. L362-1 du Code de l\'environnement) autorise les véhicules à moteur sur les routes et chemins ouverts à la circulation publique, et l\'interdit dans les espaces naturels hors de ces voies. Maires et préfets peuvent fermer des chemins par arrêté, et un propriétaire peut fermer une voie privée. Les couleurs de l\'appli sont une estimation : le panneau sur place fait foi.</p>' +
+    '<p class="small">Chemins : © contributeurs OpenStreetMap (ODbL). Fonds : © IGN, OpenTopoMap, OSM.</p>');
+  $('#sV').onchange = e => { S.voice = e.target.checked; saveS(); };
+  $('#sP').onchange = e => { S.pseudo = e.target.value.trim(); saveS(); };
+  $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };
+  $('#sExp').onclick = () => {
+    const fc = { type: 'FeatureCollection', features: reports.map(r => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [r.lon, r.lat] }, properties: { id: r.id, type: r.type, comment: r.comment, author: r.author, created_at: r.created_at } })) };
+    shareFile(new File([JSON.stringify(fc)], 'roccoduro-signalements.geojson', { type: 'application/geo+json' }));
+  };
+  $('#sImp').onclick = () => $('#sFile').click();
+  $('#sFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const j = JSON.parse(await f.text()); let n = 0;
+      const ids = new Set(reports.map(r => r.id));
+      for (const ft of j.features || []) {
+        const p = ft.properties || {}, c = ft.geometry && ft.geometry.coordinates;
+        if (!c || !RTYPES[p.type] || ids.has(p.id)) continue;
+        const r = { id: p.id || uid(), lat: +c[1], lon: +c[0], type: p.type, comment: String(p.comment || '').slice(0, 300), author: String(p.author || 'Import').slice(0, 30), created_at: p.created_at || new Date().toISOString(), imported: true, synced: true };
+        reports.push(r); await saveReport(r); n++;
+      }
+      afterReportsChange(); toast(n + ' signalement(s) importé(s)');
+    } catch (err) { toast('Fichier illisible'); }
+  };
+}
+
+// ---------- Fonds de carte & légende ----------
+$('#bLayers').onclick = () => {
+  openSheet('<h2>Fond de carte' + X + '</h2>' + Object.entries(BASES).map(([k, b]) => '<button data-b="' + k + '" style="width:100%;margin-bottom:6px;text-align:left' + (S.base === k ? ';outline:3px solid #def503' : '') + '">' + esc(b.n) + '</button>').join('') +
+    '<hr><p><b>Zones réglementées</b> <span class="small">(couches IGN, utiles pour repérer les forêts domaniales et réserves souvent fermées aux motos)</span></p>' +
+    Object.entries(OVERS).map(([k, o]) => '<div class="toggle"><span>' + esc(o.n) + '</span><input type="checkbox" data-o="' + k + '"' + (overLayers[k] ? ' checked' : '') + '></div>').join(''));
+  document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { setBase(b.dataset.b); $('#bLayers').click(); });
+  document.querySelectorAll('[data-o]').forEach(c => c.onchange = () => setOver(c.dataset.o, c.checked));
+};
+$('#bLegend').onclick = () => { const on = $('#legend').style.display === 'none'; $('#legend').style.display = on ? '' : 'none'; $('#bLegend').classList.toggle('on', on); S.legend = on; saveS(); };
+if (S.legend === false) { $('#legend').style.display = 'none'; $('#bLegend').classList.remove('on'); }
+
+// ---------- Satellite, logo, écran d'accueil ----------
+$('#bSat').onclick = () => {
+  if (S.base === 'photo') setBase(S.lastPlan || 'ign');
+  else { S.lastPlan = S.base; setBase('photo'); toast('Vue satellite', 1200); }
+};
+$('#bSat').classList.toggle('on', S.base === 'photo');
+$('#bLogo').onclick = () => openSheet('<h2>ROCCODURO' + X + '</h2><img src="logo.jpg" alt="Logo ROCCODURO" style="width:100%;max-width:340px;display:block;margin:0 auto 10px;border-radius:14px;background:#fff">' +
+  '<p>GPS enduro : chemins colorés selon la probabilité d\'autorisation, itinéraires qui privilégient les chemins, guidage, signalements partagés, mode hors ligne.</p>' +
+  '<p class="small">Données : © contributeurs OpenStreetMap, © IGN. Les couleurs sont une estimation : le panneau sur place fait foi.</p>');
+setTimeout(() => { const sp = $('#splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 500); }, 1300);
+
+// ---------- Démarrage ----------
+window.addEventListener('online', () => { toast('Connexion retrouvée'); syncReports(); refreshView(); });
+window.addEventListener('offline', () => toast('Hors ligne : seules les zones téléchargées sont disponibles', 3500));
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+loadReports().then(() => syncReports());
+checkDepUpdates();
+setInterval(() => syncReports(), 5 * 60 * 1000);
+refreshView();
+}
