@@ -159,26 +159,26 @@ def main():
         if k in all_cells:
             bar_cell.setdefault(k, []).append(nid)
 
-    today = date.today().isoformat()
+    today = os.environ.get('DATA_DATE') or date.today().isoformat()
+    # une petite fichier par case : facile à télécharger et à stocker sur iPhone
+    cdir = os.path.join(a.out, 'c')
+    os.makedirs(cdir, exist_ok=True)
+    sizes = {}
+    for k in sorted(all_cells):
+        data = {'v': 2, 'k': k, 'date': today,
+                'w': [[w, ways[w][0], ways[w][1], encode_coords(ways[w][2])] for w in by_cell.get(k, [])],
+                'b': [[n, *barriers[n][:2], barriers[n][2]] for n in bar_cell.get(k, [])]}
+        raw = json.dumps(data, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+        open(os.path.join(cdir, k + '.json'), 'wb').write(raw)
+        sizes[k] = (len(raw), len(gzip.compress(raw, 6)), len(data['w']))
     index = []
     for c in codes:
-        wids = sorted({w for k in dep_cells[c] for w in by_cell.get(k, [])})
-        pos = {w: n for n, w in enumerate(wids)}
-        out = {
-            'v': 1, 'code': c, 'nom': feats[c]['properties']['nom'], 'date': today, 'dlat': DLAT, 'dlon': DLON,
-            'source': '© contributeurs OpenStreetMap (ODbL), extrait Geofabrik',
-            'w': [[w, ways[w][0], ways[w][1], encode_coords(ways[w][2])] for w in wids],
-            'c': {k: [pos[w] for w in by_cell.get(k, [])] for k in dep_cells[c]},
-            'b': [[n, *barriers[n][:2], barriers[n][2]] for k in dep_cells[c] for n in bar_cell.get(k, [])],
-        }
-        path = os.path.join(a.out, f'dep-{c}.json')
-        raw = json.dumps(out, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
-        open(path, 'wb').write(raw)
-        gz = len(gzip.compress(raw, 6))
-        empty = sum(1 for k in dep_cells[c] if not by_cell.get(k))
-        print(f'{c} {out["nom"]} : {len(wids)} voies, {len(out["c"])} cases ({empty} vides), {len(raw) / 1e6:.1f} Mo ({gz / 1e6:.1f} Mo compressé)', flush=True)
-        index.append({'code': c, 'nom': out['nom'], 'date': today, 'bytes': len(raw), 'gz': gz, 'ways': len(wids), 'cells': len(out['c'])})
-    json.dump({'v': 1, 'date': today, 'deps': index}, open(os.path.join(a.out, 'index.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        ks = dep_cells[c]
+        raw = sum(sizes[k][0] for k in ks); gz = sum(sizes[k][1] for k in ks); nw = sum(sizes[k][2] for k in ks)
+        print(f'{c} {feats[c]["properties"]["nom"]} : {len(ks)} cases, {nw} voies, {raw / 1e6:.1f} Mo ({gz / 1e6:.1f} Mo compressé)', flush=True)
+        index.append({'code': c, 'nom': feats[c]['properties']['nom'], 'date': today, 'bytes': raw, 'gz': gz, 'ways': nw, 'cells': ks})
+    json.dump({'v': 2, 'date': today, 'dlat': DLAT, 'dlon': DLON, 'deps': index},
+              open(os.path.join(a.out, 'index.json'), 'w', encoding='utf-8'), ensure_ascii=False)
 
 
 if __name__ == '__main__':

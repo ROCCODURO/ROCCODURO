@@ -33,11 +33,24 @@ jobs:
         run: pip install osmium shapely
       - name: Appli
         run: mkdir -p site && cp -r app/. site/
+      - name: Semaine
+        id: w
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      # Les chemins ne sont refaits qu'une fois par semaine (ou si la liste ou l'outil change) :
+      # une simple retouche de l'appli est publiée en une minute.
+      - uses: actions/cache@v4
+        id: data
+        with:
+          path: site-data
+          key: data-${{ steps.w.outputs.week }}-${{ hashFiles('tools/**', 'departements.txt') }}
       - name: Chemins par département
+        if: steps.data.outputs.cache-hit != 'true'
         run: |
           DEPS=$(grep -v '^\s*#' departements.txt | awk 'NF{print $1}' | paste -sd, -)
           echo "Départements : $DEPS"
-          python tools/build_departements.py --deps "$DEPS" --out site/data --cache .cache
+          python tools/build_departements.py --deps "$DEPS" --out site-data --cache .cache
+      - name: Assemblage
+        run: cp -r site-data site/data
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

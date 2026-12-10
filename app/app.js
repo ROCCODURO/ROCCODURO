@@ -37,11 +37,18 @@ function db() {
   });
   return dbp;
 }
-async function idb(store, mode, fn) {
+async function idb(store, mode, fn, retry) {
   try {
     const d = await db();
-    return await new Promise((res, rej) => { const tx = d.transaction(store, mode); const st = tx.objectStore(store); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); });
-  } catch (e) { console.warn('IDB', e); return undefined; }
+    d.onclose = () => { dbp = null; };
+    d.onversionchange = () => { try { d.close(); } catch (e) {} dbp = null; };
+    return await new Promise((res, rej) => { const tx = d.transaction(store, mode); const st = tx.objectStore(store); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('abort')); });
+  } catch (e) {
+    // Safari (iPhone) ferme parfois la connexion : on la rouvre et on réessaie une fois
+    dbp = null;
+    if (!retry) return idb(store, mode, fn, true);
+    console.warn('IDB', e); return undefined;
+  }
 }
 
 // ---------- Carte ----------
@@ -157,6 +164,7 @@ async function loadCell(k, forceNet) {
   if (cells.has(k) && !forceNet) return true;
   if (pending.has(k)) return pending.get(k);
   const p = (async () => {
+    if (depCellSet().has(k)) return loadDepCell(k);
     if (!forceNet) {
       const c = await idb('cells', 'readonly', st => st.get(k));
       if (c && ((c.w && c.w.length) || c.src === 'dep')) { ingest(k, c); return true; } // une case vide venant d'Overpass est ignorée et rechargée
@@ -753,22 +761,49 @@ async function fetchWithProgress(url, onProg) {
   const all = new Uint8Array(n); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
   return JSON.parse(new TextDecoder().decode(all));
 }
+// Chaque case est un petit fichier rangé dans le cache du navigateur (fiable sur iPhone, contrairement à une grosse base)
+const DEPCACHE = 'rcd-deps';
+let depCells = null;
+function depCellSet() { if (!depCells) depCells = new Set(Object.values(depsInstalled()).flatMap(x => x.cells || [])); return depCells; }
+const cellUrl = k => new URL('data/c/' + k + '.json', location.href).href;
+function ingestCompact(k, d) {
+  const w = d.w.map(([i, t, n, enc]) => { const g = new Array(enc.length); let a = 0, b = 0; for (let q = 0; q < enc.length; q += 2) { a += enc[q]; b += enc[q + 1]; g[q] = a / 1e6; g[q + 1] = b / 1e6; } return { i, t, n, g }; });
+  ingest(k, { t: Date.parse(d.date) || Date.now(), w, b: d.b.map(([i, la, lo, t]) => ({ i, la, lo, t })) });
+}
+async function loadDepCell(k) {
+  let c; try { c = await caches.open(DEPCACHE); } catch (e) {}
+  let r = c ? await c.match(cellUrl(k)) : null;
+  if (!r && navigator.onLine) { // effacé par le téléphone : on le reprend sur le site
+    const v = (Object.values(depsInstalled()).find(x => (x.cells || []).includes(k)) || {}).date || '';
+    const net = await fetch(cellUrl(k) + '?v=' + v);
+    if (net.ok) { if (c) await c.put(cellUrl(k), net.clone()); r = net; }
+  }
+  if (!r) return false;
+  ingestCompact(k, await r.json());
+  return true;
+}
 async function installDep(code, onProg) {
-  const d = await fetchWithProgress('data/dep-' + code + '.json', onProg);
-  if (d.dlat !== DLAT || d.dlon !== DLON) throw new Error('Format de fichier incompatible : mets l\'appli à jour');
-  const W = d.w.map(([i, t, n, enc]) => { const g = new Array(enc.length); let a = 0, b = 0; for (let q = 0; q < enc.length; q += 2) { a += enc[q]; b += enc[q + 1]; g[q] = a / 1e6; g[q + 1] = b / 1e6; } return { i, t, n, g }; });
-  const bars = {};
-  for (const [i, la, lo, t] of d.b) { const k = cellKey(la, lo); (bars[k] = bars[k] || []).push({ i, la, lo, t }); }
-  const t = Date.parse(d.date) || Date.now();
-  const keys = Object.keys(d.c);
-  const dbh = await db();
-  await new Promise((res, rej) => {
-    const tx = dbh.transaction('cells', 'readwrite'); const st = tx.objectStore('cells');
-    for (const k of keys) st.put({ t, src: 'dep', w: d.c[k].map(x => W[x]), b: bars[k] || [] }, k);
-    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
-  });
-  for (const k of keys) { cells.delete(k); ingest(k, { t, w: d.c[k].map(x => W[x]), b: bars[k] || [] }); }
-  S.deps = Object.assign({}, depsInstalled(), { [code]: { nom: d.nom, date: d.date, cells: keys } }); saveS();
+  const idx = await depIndex(true);
+  const d = idx && idx.deps.find(x => x.code === code);
+  if (!d) throw new Error('Département introuvable');
+  if (idx.dlat !== DLAT || idx.dlon !== DLON) throw new Error('Format de données incompatible : recharge l\'appli');
+  const c = await caches.open(DEPCACHE);
+  let done = 0, i = 0, fail = 0;
+  const worker = async () => {
+    while (i < d.cells.length) {
+      const k = d.cells[i++];
+      for (let a = 0; a < 3; a++) {
+        try { const r = await fetch(cellUrl(k) + '?v=' + d.date); if (r.ok) { await c.put(cellUrl(k), r); break; } } catch (e) {}
+        if (a === 2) fail++; else await sleep(1000 * (a + 1));
+      }
+      done++; onProg && onProg(done, d.cells.length);
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (fail) throw new Error(fail + ' morceau(x) n\'ont pas pu être téléchargés : réessaie');
+  S.deps = Object.assign({}, depsInstalled(), { [code]: { nom: d.nom, date: d.date, cells: d.cells } }); saveS();
+  depCells = null;
+  for (const k of d.cells) cells.delete(k); // seront relus depuis les nouveaux fichiers
   graphCache = null;
   return d;
 }
@@ -776,10 +811,9 @@ async function removeDep(code) {
   const inst = Object.assign({}, depsInstalled()); const me = inst[code]; if (!me) return;
   delete inst[code];
   const keep = new Set(Object.values(inst).flatMap(x => x.cells || []));
-  const del = me.cells.filter(k => !keep.has(k));
-  await idb('cells', 'readwrite', st => { for (const k of del) st.delete(k); });
-  for (const k of del) cells.delete(k);
-  S.deps = inst; saveS(); graphCache = null;
+  try { const c = await caches.open(DEPCACHE); for (const k of me.cells) if (!keep.has(k)) await c.delete(cellUrl(k)); } catch (e) {}
+  for (const k of me.cells) if (!keep.has(k)) cells.delete(k);
+  S.deps = inst; saveS(); depCells = null; graphCache = null;
 }
 async function depsPanel(msg) {
   const idx = await depIndex(true);
@@ -805,7 +839,7 @@ async function depsPanel(msg) {
     document.querySelectorAll('[data-dl],[data-rm]').forEach(x => x.disabled = true);
     try {
       try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
-      await installDep(code, n => { if (lab) lab.textContent = 'Téléchargement… ' + (n / 1048576).toFixed(1).replace('.', ',') + ' Mo'; });
+      await installDep(code, (n, t) => { if (lab) lab.textContent = 'Téléchargement… ' + Math.round(n / t * 100) + ' %'; });
       toast(code + ' prêt, même sans réseau'); refreshView();
     } catch (e) { toast(e.message || 'Échec du téléchargement', 4000); }
     depsPanel();
@@ -879,7 +913,8 @@ async function offlinePanel() {
   $('#oClear').onclick = async () => {
     await idb('cells', 'readwrite', st => st.clear());
     try { await caches.delete('rcd-tiles'); } catch (e) {}
-    S.deps = {}; saveS(); cells.clear(); graphCache = null;
+    try { await caches.delete('rcd-deps'); } catch (e) {}
+    S.deps = {}; saveS(); cells.clear(); depCells = null; graphCache = null;
     toast('Données hors ligne effacées'); offlinePanel();
   };
 }
