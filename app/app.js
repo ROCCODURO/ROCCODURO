@@ -712,7 +712,7 @@ function drawRoute() {
   L.polyline(r.coords, { color: '#0b1630', weight: RW[1], opacity: 0.35, interactive: false }).addTo(routeLayer);
   const seg = r.seg || '';
   let cur = [r.coords[0]], ch = seg[1] || 'R';
-  const flush = () => { if (cur.length > 1) L.polyline(cur, { color: SEGCOL[ch] || SEGCOL.R, weight: RW[2], opacity: 1, interactive: !NAV.on, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); segmentMenu(ev.latlng); }).addTo(routeLayer); };
+  const flush = () => { if (cur.length > 1) L.polyline(cur, { color: ch === 'R' && NAV.on ? '#0060de' : (SEGCOL[ch] || SEGCOL.R), weight: RW[2], opacity: 1, interactive: !NAV.on, dashArray: ch === 'r' ? '10 8' : null, lineCap: 'round' }).on('click', ev => { L.DomEvent.stop(ev); if (pick) return mapPick(ev.latlng); segmentMenu(ev.latlng); }).addTo(routeLayer); };
   for (let j = 1; j < r.coords.length; j++) {
     const c = seg[j] || 'R';
     if (c !== ch) { flush(); cur = [r.coords[j - 1]]; ch = c; }
@@ -926,7 +926,7 @@ async function navUpdate() {
   const ch = (r.seg || '')[Math.min((r.seg || '').length - 1, NAV.idx + 1)];
   const wn = $('#navWarn');
   wn.style.display = ch === 'o' || ch === 'r' ? 'block' : 'none';
-  const chip = $('#navType'); if (chip) { chip.textContent = { R: 'Route', v: 'Chemin autorisé probable', o: 'Chemin incertain', r: 'Voie probablement interdite' }[ch] || 'Route'; chip.style.background = SEGCOL[ch] || SEGCOL.R; chip.style.color = (ch || 'R') === 'R' ? '#0b1630' : '#fff'; }
+  const chip = $('#navType'); if (chip) { chip.textContent = { R: 'Route', v: 'Chemin autorisé probable', o: 'Chemin incertain', r: 'Voie probablement interdite' }[ch] || 'Route'; chip.style.background = (ch || 'R') === 'R' ? '#0060de' : SEGCOL[ch]; chip.style.color = '#fff'; }
   wn.textContent = ch === 'r' ? 'Voie probablement interdite : vérifie la signalisation' : 'Tu roules sur un chemin au statut incertain';
   wn.style.background = ch === 'r' ? '#d6332a' : '#f08c00'; wn.style.color = ch === 'r' ? '#fff' : '#1a1a1a';
 }
