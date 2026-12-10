@@ -843,7 +843,7 @@ async function startNav() {
   if (!R.savedId) saveRoute('Guidage du ' + new Date().toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' – ' + fmtD(R.res.length), true).catch(() => {});
   say('Guidage démarré'); // débloque la voix (geste utilisateur requis sur iPhone)
   NAV.on = true; restyle(); drawRoute(); NAV.idx = 0; NAV.along = 0; NAV.off = 0; NAV.said = {}; NAV.wpAlong = wpAlongs(R.res, R.ptsResolved);
-  closeSheet(); document.body.classList.add('navon'); setView3d(S.nav3d !== false); $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
+  closeSheet(); document.body.classList.add('navon'); try { setView3d(S.nav3d === true); } catch (e) { console.warn(e); } $('#nav').classList.add('on'); $('#bar').style.display = 'none'; $('#top').style.display = 'none'; $('#legend').style.display = 'none';
   follow = true; startWatch();
   try { if (navigator.wakeLock) { NAV.wake = await navigator.wakeLock.request('screen'); } } catch (e) {}
   if (me) navUpdate();
@@ -860,7 +860,8 @@ function setView3d(on) {
   const b = document.body;
   if (on) {
     // carte carrée assez grande pour remplir l'écran incliné, mais limitée (taille maximale d'image sur iPhone)
-    const D = Math.min(1800, Math.round(2.1 * Math.max(innerWidth, innerHeight)));
+    // taille limitée : une carte trop grande inclinée dépasse la mémoire graphique de l'iPhone et fait fermer la page
+    const D = Math.min(1150, Math.round(1.35 * Math.max(innerWidth, innerHeight)));
     document.documentElement.style.setProperty('--D', D + 'px');
     b.classList.add('nav3d'); canvas.options.padding = 0; map.dragging.disable(); map.touchZoom.disable(); map.doubleClickZoom.disable();
   } else {
