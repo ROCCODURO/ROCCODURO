@@ -1,4 +1,5 @@
 name: Appli iPhone (TestFlight)
+# Lancement initial : secrets Apple configurés
 
 # Fabrique l'appli iPhone sur un Mac de GitHub, la signe avec le compte développeur Apple
 # et l'envoie sur TestFlight. Lancement : onglet Actions > « Appli iPhone (TestFlight) » > Run workflow.
