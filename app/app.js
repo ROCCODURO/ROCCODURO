@@ -13,6 +13,14 @@ const DEF = { pref: 4, uncertain: false, voice: true, base: 'ign', pseudo: '', s
 let S = DEF;
 try { S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('rcd-settings') || '{}')); } catch (e) {}
 const saveS = () => { try { localStorage.setItem('rcd-settings', JSON.stringify(S)); } catch (e) {} };
+// Thème : sombre (par défaut), clair, ou comme le téléphone
+function applyTheme() {
+  const t = S.theme === 'clair' || (S.theme === 'auto' && matchMedia('(prefers-color-scheme: light)').matches) ? 'clair' : 'sombre';
+  document.documentElement.dataset.theme = t;
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'clair' ? '#ffffff' : '#0b1630';
+}
+applyTheme();
+try { matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme); } catch (e) {}
 
 // ---------- Petits outils d'interface ----------
 let toastT;
@@ -526,11 +534,12 @@ function routePanel() {
       routeNote(r) +
       '<button class="pri" id="rNav" style="width:100%;margin-top:12px;min-height:56px;font-size:19px">Démarrer le guidage</button>' +
       '<div class="row" style="margin-top:8px"><button id="rSave">' + (R.savedId ? 'Enregistré ✓' : 'Enregistrer') + '</button><button id="rGpx">GPX</button><button id="rOff">Hors ligne</button></div>';
-  } else if (R.res && R.res.error) res = '<p style="color:#ffb4ab">' + esc(R.res.error) + '</p>';
+  } else if (R.res && R.res.error) res = '<p class="err">' + esc(R.res.error) + '</p>';
   openSheet('<h2>Itinéraire' + X + '</h2><button class="ghost" id="rSaved" style="width:100%;margin-bottom:10px">Mes itinéraires</button>' + rows +
+    '<details class="opts"' + (R.optsOpen ? ' open' : '') + '><summary>Options : étapes, priorité aux chemins…</summary>' +
     '<button class="ghost" id="rAdd" style="width:100%;margin:4px 0 6px">+ Ajouter une étape</button>' +
     '<label for="rPref">Priorité aux chemins : <b id="rPrefL"></b></label><input type="range" id="rPref" min="1" max="5" step="1" value="' + S.pref + '">' +
-    '<div class="toggle"><span>Passer aussi par les chemins incertains (orange)</span><input type="checkbox" id="rUnc"' + (S.uncertain ? ' checked' : '') + '></div>' +
+    '<div class="toggle"><span>Passer aussi par les chemins incertains (orange)</span><input type="checkbox" id="rUnc"' + (S.uncertain ? ' checked' : '') + '></div></details>' +
     '<button class="pri" id="rGo" style="width:100%;min-height:52px">Calculer l\'itinéraire</button>' + res);
   const prefL = ['', 'le plus direct', 'quelques chemins', 'équilibré', 'beaucoup de chemins', 'maximum de chemins'];
   $('#rPrefL').textContent = prefL[S.pref];
@@ -542,6 +551,7 @@ function routePanel() {
   const sw = $('[data-swap]'); if (sw) sw.onclick = () => { R.pts.reverse(); if (!R.pts[R.pts.length - 1] || R.pts[R.pts.length - 1].gps) { /* GPS ne peut être qu'au départ */ R.pts[R.pts.length - 1] = null; } drawPoints(); routePanel(); };
   $('#rAdd').onclick = () => { R.pts.splice(R.pts.length - 1, 0, null); routePanel(); };
   $('#rGo').onclick = computeRoute;
+  const op = document.querySelector('.opts'); op.ontoggle = () => { R.optsOpen = op.open; };
   const nv = $('#rNav'); if (nv) nv.onclick = startNav;
   const gx = $('#rGpx'); if (gx) gx.onclick = () => exportGpx();
   const sv = $('#rSave'); if (sv) sv.onclick = () => { if (!R.savedId) saveForm(); };
@@ -737,7 +747,7 @@ async function startNav() {
 }
 document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
 function stopNav() {
-  NAV.on = false; document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = S.legend === false ? 'none' : '';
+  NAV.on = false; document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
   try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
@@ -906,7 +916,7 @@ async function checkDepUpdates() {
   if (!navigator.onLine) return;
   const idx = await depIndex(true); if (!idx) return;
   const inst = depsInstalled();
-  if (!Object.keys(inst).length) { setTimeout(() => { if (!$('#sheet').classList.contains('open')) depsPanel('Bienvenue ! Commence par télécharger ton ou tes départements.'); }, 1600); return; }
+  if (!Object.keys(inst).length) { setTimeout(() => { if (!$('#sheet').classList.contains('open') && S.profile) depsPanel('Bienvenue ! Commence par télécharger ton ou tes départements.'); }, 1600); return; }
   const upd = idx.deps.filter(d => inst[d.code] && inst[d.code].date < d.date);
   if (upd.length) toast('Mise à jour des chemins disponible : ' + upd.map(d => d.code).join(', ') + ' (bouton Départements)', 5000);
 }
@@ -1016,9 +1026,10 @@ async function prepRouteOffline() {
 $('#bSettings').onclick = settingsPanel;
 function settingsPanel() {
   openSheet('<h2>Réglages' + X + '</h2>' +
+    '<label>Apparence</label><div class="chips2" id="sTheme">' + [['sombre', 'Sombre'], ['clair', 'Clair'], ['auto', 'Comme le téléphone']].map(([k, l]) => '<button data-th="' + k + '"' + ((S.theme || 'sombre') === k ? ' class="sel"' : '') + '>' + l + '</button>').join('') + '</div>' +
     '<div class="toggle"><span>Guidage vocal</span><input type="checkbox" id="sV"' + (S.voice ? ' checked' : '') + '></div>' +
     '<div class="toggle"><span>Chemins colorés aussi dans les villes</span><input type="checkbox" id="sU"' + (S.showUrban ? ' checked' : '') + '></div>' +
-    '<label for="sP">Ton pseudo (affiché sur tes signalements)</label><input type="text" id="sP" maxlength="30" value="' + esc(S.pseudo) + '">' +
+
     '<hr><p><b>Partager les signalements avec les autres motards</b><br><span class="small">Renseigne l\'adresse et la clé publique (anon) de la base Supabase du groupe. Voir le guide d\'installation fourni avec l\'appli.</span></p>' +
     '<label for="sU">Adresse du projet</label><input type="url" id="sU" placeholder="https://xxxx.supabase.co" value="' + esc(S.sbUrl) + '">' +
     '<label for="sK">Clé publique (anon)</label><input type="text" id="sK" value="' + esc(S.sbKey) + '">' +
@@ -1027,8 +1038,8 @@ function settingsPanel() {
     '<hr><p class="small"><b>Rappel :</b> la loi du 3 janvier 1991 (art. L362-1 du Code de l\'environnement) autorise les véhicules à moteur sur les routes et chemins ouverts à la circulation publique, et l\'interdit dans les espaces naturels hors de ces voies. Maires et préfets peuvent fermer des chemins par arrêté, et un propriétaire peut fermer une voie privée. Les couleurs de l\'appli sont une estimation : le panneau sur place fait foi.</p>' +
     '<p class="small">Chemins : © contributeurs OpenStreetMap (ODbL). Fonds : © IGN, OpenTopoMap, OSM.</p>');
   $('#sV').onchange = e => { S.voice = e.target.checked; saveS(); };
+  document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { S.theme = b.dataset.th; saveS(); applyTheme(); document.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('sel', x === b)); });
   $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
-  $('#sP').onchange = e => { S.pseudo = e.target.value.trim(); saveS(); };
   $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };
   $('#sExp').onclick = () => {
     const fc = { type: 'FeatureCollection', features: reports.map(r => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [r.lon, r.lat] }, properties: { id: r.id, type: r.type, comment: r.comment, author: r.author, created_at: r.created_at } })) };
@@ -1071,8 +1082,10 @@ $('#bLayers').onclick = () => {
   $('#tgU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#tgG').onchange = e => { S.poiPolice = e.target.checked; saveS(); drawPois(visibleKeys()); };
 };
-$('#bLegend').onclick = () => { const on = $('#legend').style.display === 'none'; $('#legend').style.display = on ? '' : 'none'; $('#bLegend').classList.toggle('on', on); S.legend = on; saveS(); };
-if (S.legend === false) { $('#legend').style.display = 'none'; $('#bLegend').classList.remove('on'); }
+function setLegend(on) { document.body.classList.toggle('legoff', !on); S.legend = on; saveS(); }
+$('#legClose').onclick = () => setLegend(false);
+$('#legOpen').onclick = () => setLegend(true);
+document.body.classList.toggle('legoff', S.legend === false);
 
 // ---------- Satellite, logo, écran d'accueil ----------
 $('#bSat').onclick = () => {
@@ -1088,12 +1101,57 @@ $('#bLogo').onclick = () => openSheet('<h2>ROCCODURO' + X + '</h2><img src="logo
   '<p class="small">Données : © contributeurs OpenStreetMap, © IGN. Les couleurs sont une estimation : le panneau sur place fait foi.</p>');
 setTimeout(() => { const sp = $('#splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 500); }, 1300);
 
+// ---------- Profil (enregistré sur ce téléphone) ----------
+const MOTOS = {
+  Sherco: ['125 SE Factory', '250 SE Factory', '300 SE Factory', '250 SEF Factory', '300 SEF Factory', '450 SEF Factory', '500 SEF Factory', '300 SE EnduroGP Replica', '300 SEF EnduroGP Replica'],
+  Beta: ['RR X-Pro 125 2T', 'RR X-Pro 200 2T', 'RR X-Pro 250 2T', 'RR X-Pro 300 2T', 'RR X-Pro 350 4T', 'RR X-Pro 390 4T', 'RR X-Pro 430 4T', 'RR X-Pro 480 4T', 'RR Race 125 2T', 'RR Race 200 2T', 'RR Race 250 2T', 'RR Race 300 2T', 'RR Race 350 4T', 'RR Race 390 4T', 'RR Race 430 4T', 'RR Race 480 4T'],
+  KTM: ['300 EXC', '300 EXC Hardenduro', '300 EXC Six Days', '250 EXC-F', '350 EXC-F', '450 EXC-F', '500 EXC-F', '250 EXC-F Six Days', '350 EXC-F Six Days', '450 EXC-F Six Days', '500 EXC-F Six Days'],
+  Husqvarna: ['TE 300', 'FE 250', 'FE 350', 'FE 450', 'FE 501']
+};
+const CC = ['125', '250', '300', '450', 'Autre'];
+function syncAvatar() {
+  const p = S.profile, a = $('#avatar');
+  if (p && p.pseudo) { a.textContent = p.pseudo.trim().slice(0, 2).toUpperCase(); $('#bProfile').classList.add('has'); }
+}
+function profilePanel(first) {
+  const p = Object.assign({ pseudo: S.pseudo || '', cc: '', marque: '', modele: '' }, S.profile || {});
+  const models = m => (MOTOS[m] || []).slice().sort((a, b) => (b.includes(p.cc) && p.cc ? 1 : 0) - (a.includes(p.cc) && p.cc ? 1 : 0));
+  const render = () => {
+    const list = models(p.marque);
+    openSheet('<h2>' + (first ? 'Bienvenue sur ROCCODURO' : 'Mon profil') + X + '</h2>' +
+      (first ? '<p class="small">Crée ton profil : il reste sur ce téléphone et ne sera plus demandé.</p>' : '') +
+      '<label for="pfP">Pseudo</label><input type="text" id="pfP" maxlength="30" value="' + esc(p.pseudo) + '" placeholder="Ex. Rocco78">' +
+      '<label>Cylindrée</label><div class="chips2">' + CC.map(c => '<button data-cc="' + c + '"' + (p.cc === c ? ' class="sel"' : '') + '>' + c + (c !== 'Autre' ? ' cc' : '') + '</button>').join('') + '</div>' +
+      '<label for="pfM">Marque</label><select id="pfM"><option value="">Choisir…</option>' + Object.keys(MOTOS).concat(['Autre']).map(m => '<option' + (p.marque === m ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>' +
+      (p.marque && p.marque !== 'Autre' ? '<label for="pfMo">Modèle (gamme enduro homologuée 2026)</label><select id="pfMo"><option value="">Choisir…</option>' + list.map(m => '<option' + (p.modele === m ? ' selected' : '') + '>' + esc(m) + '</option>').join('') + '<option value="__autre"' + (p.modele && !list.includes(p.modele) ? ' selected' : '') + '>Autre modèle…</option></select>' : '') +
+      (p.marque === 'Autre' || (p.modele && !list.includes(p.modele)) || p._autre ? '<label for="pfMt">Ta moto</label><input type="text" id="pfMt" maxlength="40" value="' + esc(list.includes(p.modele) ? '' : p.modele) + '" placeholder="Marque et modèle">' : '') +
+      '<button class="pri" id="pfOk" style="width:100%;margin-top:14px">' + (first ? 'C\'est parti' : 'Enregistrer') + '</button>' +
+      (first ? '<button class="ghost" id="pfSkip" style="width:100%;margin-top:8px">Plus tard</button>' : ''));
+    const keep = () => { p.pseudo = $('#pfP').value.trim(); const t = $('#pfMt'); if (t) p.modele = t.value.trim(); };
+    document.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { keep(); p.cc = b.dataset.cc; render(); });
+    $('#pfM').onchange = e => { keep(); p.marque = e.target.value; p.modele = ''; p._autre = false; render(); };
+    const mo = $('#pfMo'); if (mo) mo.onchange = e => { keep(); if (e.target.value === '__autre') { p._autre = true; p.modele = ''; } else { p._autre = false; p.modele = e.target.value; } render(); };
+    const done = () => { if (first) { const inst = depsInstalled(); if (!Object.keys(inst).length) depsPanel('Maintenant, télécharge les chemins de ton ou tes départements.'); else closeSheet(); } else { closeSheet(); toast('Profil enregistré'); } };
+    $('#pfOk').onclick = () => {
+      keep();
+      if (!p.pseudo) { toast('Choisis un pseudo'); return; }
+      S.profile = { pseudo: p.pseudo, cc: p.cc, marque: p.marque, modele: p.modele, since: (S.profile && S.profile.since) || new Date().toISOString() };
+      S.pseudo = p.pseudo; saveS(); syncAvatar(); done();
+    };
+    const sk = $('#pfSkip'); if (sk) sk.onclick = () => { S.profile = { pseudo: '', skipped: true }; saveS(); done(); };
+  };
+  render();
+}
+$('#bProfile').onclick = () => profilePanel(false);
+syncAvatar();
+
 // ---------- Démarrage ----------
 window.addEventListener('online', () => { toast('Connexion retrouvée'); syncReports(); refreshView(); });
 window.addEventListener('offline', () => toast('Hors ligne : seules les zones téléchargées sont disponibles', 3500));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 loadReports().then(() => syncReports());
 checkDepUpdates();
+if (!S.profile) setTimeout(() => profilePanel(true), 1500); // une seule fois : le profil reste ensuite sur le téléphone
 setInterval(() => syncReports(), 5 * 60 * 1000);
 refreshView();
 }

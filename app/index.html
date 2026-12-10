@@ -18,8 +18,10 @@
    PICTURE: la carte plein écran, c'est elle l'outil ; le logo en écran d'accueil et en pastille.
    COLOUR and TYPE: châssis bleu nuit, bleu logo #0060de, jaune fluo #def503 pour l'action ; vert/orange/rouge réservés au statut des chemins ; Barlow Semi Condensed italique 800 pour les titres.
    LAYOUT: carte plein écran, pastille logo + recherche en haut, 3 gros boutons en bas, panneau coulissant. */
-:root{--bg:#0b1630;--bg2:#13234d;--bg3:#203a7a;--ink:#ffffff;--mute:#b3c0dd;--acc:#def503;--blue:#0060de;--vert:#1f9d49;--orange:#f08c00;--rouge:#d6332a;--route:#0060de;
+:root{--bg:#0b1630;--bg2:#13234d;--bg3:#203a7a;--ink:#ffffff;--mute:#b3c0dd;--glass:var(--glass);--fade:#0b1630dd;--fade0:#0b163000;--notebg:#3a2a05;--dangerbg:#5a1f1b;--dangerink:#fff;--err:#ffb4ab;--acc:#def503;--blue:#0060de;--vert:#1f9d49;--orange:#f08c00;--rouge:#d6332a;--route:#0060de;
 --st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+/* Mode clair (Réglages) */
+:root[data-theme=clair]{--bg:#ffffff;--bg2:#eef2fb;--bg3:#cdd8f0;--ink:#0b1630;--mute:#4b5a7c;--glass:#ffffffee;--fade:#ffffffdd;--fade0:#ffffff00;--notebg:#fff1d6;--dangerbg:#fde2df;--dangerink:#a1201a;--err:#b3261e}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.4 "Barlow Semi Condensed","Barlow","Roboto Condensed",system-ui,sans-serif}
@@ -29,7 +31,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 button.pri{background:var(--acc);color:#0b0b0b;font-style:italic;font-weight:800}
 button.blue{background:var(--blue);color:#fff}
 button.ghost{background:transparent;border:1px solid var(--bg3)}
-button.danger{background:#5a1f1b}
+button.danger{background:var(--dangerbg);color:var(--dangerink)}
 svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 input[type=text],input[type=search],input[type=url],select,textarea{width:100%;min-height:44px;font-size:16px;background:var(--bg2);border:1px solid var(--bg3);border-radius:10px;padding:8px 12px;color:var(--ink)}
 textarea{min-height:70px;resize:vertical}
@@ -58,6 +60,12 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
 #q{background:var(--bg);border-color:var(--bg);box-shadow:0 2px 10px #0006;padding-left:42px}
 #top .search svg{position:absolute;left:12px;top:11px;color:var(--mute)}
 #top>button{background:var(--bg);box-shadow:0 2px 10px #0006;width:48px;padding:0;flex:none}
+#avatar{display:grid;place-items:center;width:100%;height:100%;font-weight:900;font-style:italic;font-size:18px}
+#bProfile.has{background:var(--blue)!important;color:#fff}
+.chips2{display:flex;flex-wrap:wrap;gap:8px}.chips2 button{min-width:64px}.chips2 button.sel{background:var(--acc);color:#0b0b0b}
+.opts summary{min-height:48px;display:flex;align-items:center;font-weight:700;color:var(--ink);cursor:pointer}
+.opts summary::-webkit-details-marker{display:none}.opts summary::after{content:'';margin-left:auto;width:10px;height:10px;border-right:2.5px solid currentColor;border-bottom:2.5px solid currentColor;transform:rotate(45deg);transition:transform .2s}.opts[open] summary::after{transform:rotate(-135deg)}
+.err{color:var(--err)}
 #bLogo{background:#fff!important;border:3px solid var(--blue);overflow:hidden;border-radius:50%!important;height:48px}
 #bLogo img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;transform:scale(1.35)}
 #results{position:absolute;top:50px;left:-56px;right:-56px;background:var(--bg);border-radius:10px;overflow:hidden;box-shadow:0 6px 20px #0008;display:none}
@@ -67,9 +75,13 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
 #fabs button.on{color:var(--acc)}
 #fabs .sat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;font-size:11px;line-height:1}
 #fabs .sat.on{background:var(--blue);color:#fff}
-#legend{position:absolute;z-index:999;left:10px;top:calc(var(--st) + 66px);background:#0b1630e6;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.7}
+#legend{position:absolute;z-index:999;left:10px;top:calc(var(--st) + 66px);background:var(--glass);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.7}
+#legend{padding-right:44px}
+#legClose{position:absolute;top:4px;right:4px;width:36px;min-height:36px;padding:0;background:transparent;color:var(--mute)}
+#legOpen{position:absolute;z-index:999;left:10px;top:calc(var(--st) + 66px);min-height:36px;padding:0 14px;border-radius:18px;background:var(--glass);font-size:13px;display:none;box-shadow:0 2px 8px #0006}
+body.legoff #legend{display:none}body.legoff #legOpen{display:block}body.navon #legOpen{display:none}
 #legend i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
-#zoomhint{position:absolute;z-index:999;left:50%;transform:translateX(-50%);bottom:calc(var(--sb) + 92px);background:#0b1630e6;padding:6px 12px;border-radius:20px;font-size:14px;white-space:nowrap}
+#zoomhint{position:absolute;z-index:999;left:50%;transform:translateX(-50%);bottom:calc(var(--sb) + 92px);background:var(--glass);padding:6px 12px;border-radius:20px;font-size:14px;white-space:nowrap}
 #toast{position:absolute;z-index:1300;left:50%;transform:translateX(-50%);top:calc(var(--st) + 66px);background:var(--acc);color:#0b0b0b;font-weight:700;padding:8px 14px;border-radius:20px;display:none;max-width:92vw;text-align:center}
 </style>
 <div id="top">
@@ -79,6 +91,7 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
     <input id="q" type="search" placeholder="Chercher un lieu, une adresse…" autocomplete="off" aria-label="Rechercher un lieu">
     <div id="results"></div>
   </div>
+  <button id="bProfile" aria-label="Mon profil"><span id="avatar"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></span></button>
   <button id="bSettings" aria-label="Réglages"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </div>
 <div id="fabs">
@@ -86,9 +99,9 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
   <button id="bSat" aria-label="Vue satellite" class="sat"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><span>Sat</span></button>
   <button id="bFuel" aria-label="Stations-service" class="sat"><svg class="i" viewBox="0 0 24 24"><path d="M6 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M5 20h11M8 8h5M15 10h2a1 1 0 0 1 1 1v5a1 1 0 0 0 2 0V9l-2-3"/></svg><span>Essence</span></button>
   <button id="bLayers" aria-label="Fond de carte"><svg class="i" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg></button>
-  <button id="bLegend" aria-label="Légende" class="on"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
 </div>
-<div id="legend">
+<button id="legOpen" aria-label="Afficher la légende">Légende</button>
+<div id="legend"><button id="legClose" aria-label="Masquer la légende"><svg class="i" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg></button>
   <div><i style="background:var(--vert)"></i>Chemin probablement autorisé</div>
   <div><i style="background:var(--orange)"></i>Statut incertain</div>
   <div><i style="background:var(--rouge)"></i>Interdit ou très probablement</div>
@@ -98,7 +111,7 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
 <div id="toast" role="status"></div>
 
 <style>
-#bar{position:absolute;z-index:1000;left:0;right:0;bottom:0;padding:10px 10px calc(var(--sb) + 10px);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:linear-gradient(#0b163000,#0b1630dd 30%)}
+#bar{position:absolute;z-index:1000;left:0;right:0;bottom:0;padding:10px 10px calc(var(--sb) + 10px);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:linear-gradient(var(--fade0),var(--fade) 30%)}
 #bar button{min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:14px;background:var(--bg);box-shadow:0 2px 10px #0006}
 #bar button.pri{background:var(--acc)}
 #bar button{border-bottom:3px solid var(--blue)}
@@ -109,7 +122,7 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
 #sheet h2 button{min-height:40px;width:40px;padding:0;flex:none}
 .pt{display:grid;grid-template-columns:28px minmax(0,1fr) auto auto;gap:6px;align-items:center;margin-bottom:6px}
 .pt b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;color:#0b0b0b;background:var(--acc)}
-.note{background:#3a2a05;border-left:4px solid var(--orange);padding:8px 10px;border-radius:8px;font-size:14px;margin:8px 0}
+.note{background:var(--notebg);border-left:4px solid var(--orange);padding:8px 10px;border-radius:8px;font-size:14px;margin:8px 0}
 .lbl{font-size:13px;color:var(--mute);margin:12px 0 6px}
 .saved{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin-bottom:6px}
 .saved .sv-open{text-align:left;background:var(--bg2);display:flex;flex-direction:column;align-items:flex-start;padding:8px 12px}
