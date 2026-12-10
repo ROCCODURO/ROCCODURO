@@ -294,16 +294,18 @@ function reportForm(lat, lon) {
     syncReports();
   };
 }
-// Partage via Supabase (optionnel)
-const sbOn = () => !!(S.sbUrl && S.sbKey);
-async function sb(method, q, body) {
-  const r = await fetch(S.sbUrl.replace(/\/+$/, '') + '/rest/v1/reports' + (q || ''), {
-    method, headers: { apikey: S.sbKey, Authorization: 'Bearer ' + S.sbKey, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-    body: body ? JSON.stringify(body) : undefined
-  });
+// Serveur commun (Supabase) : signalements pour tous, endroits partagés dans un groupe d'amis
+const SB_URL = 'https://psrkydfmmvlvkwtexzyc.supabase.co', SB_KEY = 'sb_publishable_UrSrznT-SEgIqODAymMdAQ_Le4Ubtdy'; // renseignés pour tous les utilisateurs (clé publique, protégée par les règles de la base)
+const sbUrl = () => (S.sbUrl || SB_URL).replace(/\/+$/, ''), sbKey = () => S.sbKey || SB_KEY;
+const sbOn = () => !!(sbUrl() && sbKey());
+async function sbT(table, method, q, body, prefer) {
+  const k = sbKey(), h = { apikey: k, 'Content-Type': 'application/json', Prefer: prefer || 'return=minimal' };
+  if (!k.startsWith('sb_')) h.Authorization = 'Bearer ' + k; // anciennes clés « anon »
+  const r = await fetch(sbUrl() + '/rest/v1/' + table + (q || ''), { method, headers: h, body: body ? JSON.stringify(body) : undefined });
   if (!r.ok) throw new Error('Partage : erreur ' + r.status);
   return method === 'GET' ? r.json() : null;
 }
+const sb = (method, q, body) => sbT('reports', method, q, body);
 let syncing = false;
 async function syncReports(verbose) {
   if (!sbOn() || !navigator.onLine || syncing) return;
@@ -555,39 +557,84 @@ function placeForm(pl) {
     '<label for="plN">Nom</label><input type="text" id="plN" maxlength="50" value="' + esc(pl.name || '') + '" placeholder="Ex. Butte de sable, gué du moulin…">' +
     '<label>Type</label><div class="chips2">' + Object.entries(PTYPES).map(([k, t]) => '<button data-pt="' + k + '"' + (k === type ? ' class="sel"' : '') + '>' + esc(t.l) + '</button>').join('') + '</div>' +
     '<label for="plC">Note (optionnel)</label><textarea id="plC" maxlength="300" placeholder="Terrain, accès, conseils…">' + esc(pl.note || '') + '</textarea>' +
+    (S.group ? '<div class="toggle"><span>Partager avec mon groupe (' + esc(S.group) + ')</span><input type="checkbox" id="plSh"' + (pl.id ? (pl.shared ? ' checked' : '') : ' checked') + '></div>' : '<p class="small">Pour partager tes endroits avec tes amis, crée ou rejoins un groupe dans ton profil.</p>') +
     '<button class="pri" id="plOk" style="width:100%;margin-top:12px">Enregistrer</button>');
   document.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { type = b.dataset.pt; document.querySelectorAll('[data-pt]').forEach(x => x.classList.toggle('sel', x === b)); });
   $('#plOk').onclick = async () => {
     const name = $('#plN').value.trim() || (PTYPES[type] || PTYPES.autre).l;
-    const rec = { id: pl.id || uid(), lat: +(+pl.lat).toFixed(6), lon: +(+pl.lon).toFixed(6), name, type, note: $('#plC').value.trim().slice(0, 300), created_at: pl.created_at || new Date().toISOString() };
+    const sh = $('#plSh'), share = !!(sh && sh.checked && S.group);
+    const rec = { id: pl.id || uid(), lat: +(+pl.lat).toFixed(6), lon: +(+pl.lon).toFixed(6), name, type, note: $('#plC').value.trim().slice(0, 300), created_at: pl.created_at || new Date().toISOString(), mine: true, author: S.pseudo || 'Moi', shared: share, grp: share ? S.group : null, pending: share };
+    if (pl.shared && !share) unsharePlace(pl);
     await idb('places', 'readwrite', st => st.put(rec));
     places = places.filter(x => x.id !== rec.id).concat(rec); drawPlaces();
     if (tempMk) { map.removeLayer(tempMk); tempMk = null; }
-    closeSheet(); toast('Endroit enregistré : ' + name);
+    closeSheet(); toast('Endroit enregistré : ' + name + (share ? ' (partagé avec ton groupe)' : ''));
+    if (share) syncPlaces();
   };
 }
 function showPlace(pl) {
   const t = PTYPES[pl.type] || PTYPES.autre;
-  openSheet('<h2>' + esc(pl.name) + X + '</h2><p class="small">' + esc(t.l) + ' · enregistré le ' + new Date(pl.created_at).toLocaleDateString('fr-FR') + '</p>' + (pl.note ? '<p>' + esc(pl.note) + '</p>' : '') +
+  const friend = pl.mine === false;
+  openSheet('<h2>' + esc(pl.name) + X + '</h2><p class="small">' + esc(t.l) + (friend ? ' · partagé par ' + esc(pl.author || 'un ami') : (pl.shared ? ' · partagé avec ton groupe' : '')) + ' · le ' + new Date(pl.created_at).toLocaleDateString('fr-FR') + '</p>' + (pl.note ? '<p>' + esc(pl.note) + '</p>' : '') +
     '<button class="pri" id="plGo" style="width:100%">Aller ici</button>' +
     '<div class="row" style="margin-top:8px"><button id="plFrom">Partir d\'ici</button><button id="plVia">Ajouter comme étape</button></div>' +
-    '<div class="row" style="margin-top:8px"><button id="plEdit">Modifier</button>' + svBtn(pl.lat, pl.lon) + '</div>' +
-    '<button class="danger" id="plDel" style="width:100%;margin-top:8px">Supprimer cet endroit</button>');
+    '<div class="row" style="margin-top:8px">' + (friend ? '' : '<button id="plEdit">Modifier</button>') + svBtn(pl.lat, pl.lon) + '</div>' +
+    (friend ? '' : '<button class="danger" id="plDel" style="width:100%;margin-top:8px">Supprimer cet endroit</button>'));
   const p = { lat: pl.lat, lon: pl.lon, label: pl.name };
   $('#plGo').onclick = () => { if (!R.pts[0]) R.pts[0] = { gps: true, label: 'Ma position' }; setDest(p); };
   $('#plFrom').onclick = () => { setPoint(0, p); autoRoute(); };
   $('#plVia').onclick = () => addVia(p);
+  if (friend) return;
   $('#plEdit').onclick = () => placeForm(pl);
   $('#plDel').onclick = async () => {
     const b = $('#plDel'); if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Confirmer la suppression'; return; }
+    if (pl.shared) unsharePlace(pl);
     await idb('places', 'readwrite', st => st.delete(pl.id)); places = places.filter(x => x.id !== pl.id); drawPlaces(); closeSheet(); toast('Endroit supprimé');
   };
 }
+async function unsharePlace(pl) { if (sbOn() && pl.id) { try { await sbT('places', 'DELETE', '?id=eq.' + encodeURIComponent(pl.id)); } catch (e) {} } }
+let syncingP = false;
+async function syncPlaces(verbose) {
+  if (!sbOn() || !S.group || !navigator.onLine || syncingP) return;
+  syncingP = true;
+  try {
+    for (const p of places.filter(x => x.mine !== false && x.shared && (x.pending || x.grp !== S.group))) {
+      await sbT('places', 'POST', '?on_conflict=id', [{ id: p.id, grp: S.group, lat: p.lat, lon: p.lon, name: p.name.slice(0, 60), type: p.type, note: p.note || '', author: (p.author || S.pseudo || 'Moi').slice(0, 30), created_at: p.created_at }], 'resolution=merge-duplicates,return=minimal');
+      p.pending = false; p.grp = S.group; await idb('places', 'readwrite', st => st.put(p));
+    }
+    const remote = await sbT('places', 'GET', '?grp=eq.' + encodeURIComponent(S.group) + '&select=id,lat,lon,name,type,note,author,created_at&limit=3000');
+    const mineList = places.filter(p => p.mine !== false), myIds = new Set(mineList.map(p => p.id));
+    const next = mineList.concat(remote.filter(r => !myIds.has(r.id) && PTYPES[r.type]).map(r => Object.assign({}, r, { mine: false, shared: true })));
+    const before = places.filter(p => p.mine === false).length, after = next.length - mineList.length;
+    await idb('places', 'readwrite', st => { st.clear(); for (const p of next) st.put(p); });
+    places = next; drawPlaces();
+    if (verbose || after > before) toast(after + ' endroit(s) partagé(s) par ton groupe', 2500);
+  } catch (e) { if (verbose) toast(e.message || 'Partage indisponible', 4000); }
+  finally { syncingP = false; }
+}
+// Groupe d'amis : un code partagé par lien (#groupe-CODE)
+function newGroupCode() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = 'RCD-'; const r = crypto.getRandomValues(new Uint8Array(6)); for (const x of r) c += a[x % a.length]; return c; }
+const inviteUrl = () => location.origin + location.pathname + '#groupe-' + S.group;
+async function shareInvite() {
+  const text = 'Rejoins mon groupe ROCCODURO pour voir nos spots enduro sur la carte : ' + inviteUrl();
+  try { if (navigator.share) { await navigator.share({ title: 'ROCCODURO', text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(text); toast('Lien d\'invitation copié : colle-le dans WhatsApp', 3500); } catch (e) { toast(inviteUrl(), 8000); }
+}
+function joinGroup(code) {
+  code = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40);
+  if (code.length < 4) { toast('Code de groupe invalide'); return false; }
+  S.group = code; saveS(); syncPlaces(true); return true;
+}
+if (/^#groupe-/i.test(location.hash)) {
+  const code = decodeURIComponent(location.hash.slice(8));
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  setTimeout(() => { if (S.group !== code.toUpperCase() && joinGroup(code)) toast('Tu as rejoint le groupe ' + S.group + ' : les spots de tes amis vont apparaître', 4000); }, 1800);
+}
 function placesPanel() {
   const list = places.slice().sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
-  openSheet('<h2>Mes endroits' + X + '</h2>' + (list.length ? list.map(pl => {
+  openSheet('<h2>Mes endroits' + X + '</h2>' + '<p class="small">' + (S.group ? 'Groupe <b>' + esc(S.group) + '</b> : les endroits partagés de tes amis apparaissent ici.' : 'Crée ou rejoins un groupe (icône profil) pour voir les spots de tes amis.') + '</p>' + (list.length ? list.map(pl => {
     const t = PTYPES[pl.type] || PTYPES.autre;
-    return '<div class="saved"><button class="sv-open" data-pl="' + esc(pl.id) + '"><b>' + esc(pl.name) + '</b><span class="small">' + esc(t.l) + '</span></button><button class="pri" data-plgo="' + esc(pl.id) + '">Y aller</button><span></span></div>';
+    return '<div class="saved"><button class="sv-open" data-pl="' + esc(pl.id) + '"><b>' + esc(pl.name) + '</b><span class="small">' + esc(t.l) + (pl.mine === false ? ' · par ' + esc(pl.author || 'un ami') : pl.shared ? ' · partagé' : '') + '</span></button><button class="pri" data-plgo="' + esc(pl.id) + '">Y aller</button><span></span></div>';
   }).join('') : '<p class="small">Aucun endroit pour l\'instant. Fais un appui long sur la carte, puis « Enregistrer l\'endroit ».</p>'));
   const by = id => places.find(x => x.id === id);
   document.querySelectorAll('[data-pl]').forEach(b => b.onclick = () => { const pl = by(b.dataset.pl); map.setView([pl.lat, pl.lon], 15); showPlace(pl); });
@@ -1396,6 +1443,9 @@ function profilePanel(first) {
       '<label for="pfM">Marque</label><select id="pfM"><option value="">Choisir…</option>' + Object.keys(MOTOS).concat(['Autre']).map(m => '<option' + (p.marque === m ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>' +
       (p.marque && p.marque !== 'Autre' ? '<label for="pfMo">Modèle (gamme enduro homologuée 2026)</label><select id="pfMo"><option value="">Choisir…</option>' + list.map(m => '<option' + (p.modele === m ? ' selected' : '') + '>' + esc(m) + '</option>').join('') + '<option value="__autre"' + (p.modele && !list.includes(p.modele) ? ' selected' : '') + '>Autre modèle…</option></select>' : '') +
       (p.marque === 'Autre' || (p.modele && !list.includes(p.modele)) || p._autre ? '<label for="pfMt">Ta moto</label><input type="text" id="pfMt" maxlength="40" value="' + esc(list.includes(p.modele) ? '' : p.modele) + '" placeholder="Marque et modèle">' : '') +
+      (first ? '' : '<hr><p><b>Mon groupe d\'amis</b><br><span class="small">Les endroits partagés s\'affichent chez tous les membres du groupe.</span></p>' +
+        (S.group ? '<p>Code du groupe : <b>' + esc(S.group) + '</b></p><div class="row"><button class="blue" id="grInv">Inviter des amis</button><button class="ghost" id="grQuit">Quitter le groupe</button></div>'
+          : '<div class="row"><button class="blue" id="grNew">Créer un groupe</button></div><label for="grCode">Ou rejoindre avec un code</label><div class="row"><input type="text" id="grCode" placeholder="RCD-XXXXXX" autocapitalize="characters"><button id="grJoin" style="flex:0 0 auto">Rejoindre</button></div>')) +
       '<button class="pri" id="pfOk" style="width:100%;margin-top:14px">' + (first ? 'C\'est parti' : 'Enregistrer') + '</button>' +
       (first ? '<button class="ghost" id="pfSkip" style="width:100%;margin-top:8px">Plus tard</button>' : ''));
     const keep = () => { p.pseudo = $('#pfP').value.trim(); const t = $('#pfMt'); if (t) p.modele = t.value.trim(); };
@@ -1409,6 +1459,10 @@ function profilePanel(first) {
       S.profile = { pseudo: p.pseudo, cc: p.cc, marque: p.marque, modele: p.modele, since: (S.profile && S.profile.since) || new Date().toISOString() };
       S.pseudo = p.pseudo; saveS(); syncAvatar(); done();
     };
+    const gn = $('#grNew'); if (gn) gn.onclick = () => { keep(); S.group = newGroupCode(); saveS(); render(); shareInvite(); syncPlaces(); };
+    const gj = $('#grJoin'); if (gj) gj.onclick = () => { keep(); if (joinGroup($('#grCode').value)) { toast('Groupe rejoint : ' + S.group); render(); } };
+    const gi = $('#grInv'); if (gi) gi.onclick = shareInvite;
+    const gq = $('#grQuit'); if (gq) gq.onclick = async () => { keep(); S.group = null; saveS(); places = places.filter(p => p.mine !== false); await idb('places', 'readwrite', st => { st.clear(); for (const p of places) st.put(p); }); drawPlaces(); render(); };
     const sk = $('#pfSkip'); if (sk) sk.onclick = () => { S.profile = { pseudo: '', skipped: true }; saveS(); done(); };
   };
   render();
@@ -1437,7 +1491,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 if (navigator.onLine) checkAppUpdate();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && !NAV.on) checkAppUpdate(); });
 loadReports().then(() => syncReports());
-loadPlaces();
+loadPlaces().then(() => syncPlaces());
+setInterval(() => syncPlaces(), 2 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncPlaces(); syncReports(); } });
 checkDepUpdates();
 if (!S.profile) setTimeout(() => profilePanel(true), 1500); // une seule fois : le profil reste ensuite sur le téléphone
 setInterval(() => syncReports(), 5 * 60 * 1000);
