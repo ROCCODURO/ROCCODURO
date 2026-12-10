@@ -359,7 +359,7 @@ function drawPois(keys) {
       const t = kind === 'f' ? 'f' : 'g', key = la + ',' + lo;
       if (drawnP.has(key)) continue; drawnP.add(key);
       const P = POI[t];
-      L.marker([la, lo], { keyboard: false, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: '<div style="width:30px;height:30px;border-radius:50%;background:' + P.c + ';border:2px solid #fff;display:grid;place-items:center;box-shadow:0 1px 4px #0008"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + P.svg + '</svg></div>' }) })
+      L.marker([la, lo], { keyboard: false, zIndexOffset: 500, icon: L.divIcon({ className: '', iconSize: [44, 44], iconAnchor: [22, 22], html: '<div style="width:44px;height:44px;border-radius:50%;background:' + P.c + ';border:3px solid #fff;display:grid;place-items:center;box-shadow:0 2px 8px #000a"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + P.svg + '</svg></div>' }) })
         .on('click', ev => { L.DomEvent.stop(ev); openSheet('<h2>' + esc(name || P.n) + X + '</h2><p class="small">' + esc(P.n) + (kind === 'p' ? ' (police)' : '') + ' · donnée OpenStreetMap</p><button class="pri" id="poiGo" style="width:100%">Aller ici</button>'); $('#poiGo').onclick = () => { setPoint(R.pts.length - 1, { lat: la, lon: lo, label: name || P.n }); routePanel(); }; })
         .addTo(poiLayers[t]);
     }
@@ -862,11 +862,16 @@ async function installDep(code, onProg) {
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
   if (fail) throw new Error(fail + ' morceau(x) n\'ont pas pu être téléchargés : réessaie');
-  S.deps = Object.assign({}, depsInstalled(), { [code]: { nom: d.nom, date: d.date, cells: d.cells } }); saveS();
+  S.deps = Object.assign({}, depsInstalled(), { [code]: { nom: d.nom, date: d.date, fp: depFp(d), cells: d.cells } }); saveS();
   depCells = null;
   for (const k of d.cells) cells.delete(k); // seront relus depuis les nouveaux fichiers
   graphCache = null;
   return d;
+}
+const depFp = d => d.date + '|' + d.bytes + '|' + d.ways; // change dès que les données changent
+function resetDrawing() {
+  chemins.clearLayers(); drawn.clear(); barrierLayer.clearLayers(); drawnB.clear();
+  for (const t in poiLayers) poiLayers[t].clearLayers(); drawnP.clear();
 }
 async function removeDep(code) {
   const inst = Object.assign({}, depsInstalled()); const me = inst[code]; if (!me) return;
@@ -883,7 +888,7 @@ async function depsPanel(msg) {
   try { const q = await navigator.storage.estimate(); est = 'Espace utilisé sur ce téléphone : ' + (q.usage / 1048576).toFixed(0) + ' Mo'; } catch (e) {}
   const list = idx ? idx.deps : [];
   const row = d => {
-    const i = inst[d.code], upd = i && i.date < d.date;
+    const i = inst[d.code], upd = i && i.fp !== depFp(d);
     const st = !i ? 'Non téléchargé · ' + (d.gz / 1048576).toFixed(1).replace('.', ',') + ' Mo' : upd ? 'Mise à jour disponible (' + esc(d.date) + ')' : 'Téléchargé · à jour du ' + new Date(i.date).toLocaleDateString('fr-FR');
     return '<div class="saved"><div class="sv-open" style="cursor:default"><b>' + esc(d.code) + ' – ' + esc(d.nom) + '</b><span class="small" id="dst' + esc(d.code) + '">' + st + '</span></div>' +
       (!i || upd ? '<button class="pri" data-dl="' + esc(d.code) + '">' + (upd ? 'Mettre à jour' : 'Télécharger') + '</button>' : '<button disabled>✓</button>') +
@@ -901,7 +906,7 @@ async function depsPanel(msg) {
     try {
       try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
       await installDep(code, (n, t) => { if (lab) lab.textContent = 'Téléchargement… ' + Math.round(n / t * 100) + ' %'; });
-      toast(code + ' prêt, même sans réseau'); refreshView();
+      toast(code + ' prêt, même sans réseau'); resetDrawing(); refreshView();
     } catch (e) { toast(e.message || 'Échec du téléchargement', 4000); }
     depsPanel();
   });
@@ -917,8 +922,13 @@ async function checkDepUpdates() {
   const idx = await depIndex(true); if (!idx) return;
   const inst = depsInstalled();
   if (!Object.keys(inst).length) { setTimeout(() => { if (!$('#sheet').classList.contains('open') && S.profile) depsPanel('Bienvenue ! Commence par télécharger ton ou tes départements.'); }, 1600); return; }
-  const upd = idx.deps.filter(d => inst[d.code] && inst[d.code].date < d.date);
-  if (upd.length) toast('Mise à jour des chemins disponible : ' + upd.map(d => d.code).join(', ') + ' (bouton Départements)', 5000);
+  const upd = idx.deps.filter(d => inst[d.code] && inst[d.code].fp !== depFp(d));
+  // mise à jour automatique des départements déjà installés (nouvelles données de la semaine ou nouveautés de l'appli)
+  for (const d of upd) {
+    try { await installDep(d.code, (n, t) => toast('Mise à jour des chemins du ' + d.code + ' : ' + Math.round(n / t * 100) + ' %', 0)); }
+    catch (e) { toast('Mise à jour du ' + d.code + ' interrompue, nouvel essai au prochain lancement', 4000); return; }
+  }
+  if (upd.length) { hideToast(); toast('Chemins à jour (' + upd.map(d => d.code).join(', ') + ')', 2500); resetDrawing(); refreshView(); }
 }
 
 // ---------- Hors ligne ----------
