@@ -5,6 +5,7 @@ const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const HOME = [48.5167, 1.8333]; // Ablis (78660)
+const APP_VERSION = '__VERSION__'; // remplacé à la publication
 const fmtD = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',') + ' km';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
@@ -1102,9 +1103,11 @@ function settingsPanel() {
     '<label for="sK">Clé publique (anon)</label><input type="text" id="sK" value="' + esc(S.sbKey) + '">' +
     '<button id="sSync" style="width:100%;margin-top:10px">Enregistrer et synchroniser</button>' +
     '<div class="row" style="margin-top:8px"><button id="sExp">Exporter mes signalements</button><button id="sImp">Importer un fichier</button></div><input type="file" id="sFile" accept=".geojson,.json,application/json" hidden>' +
+    '<hr><div class="row"><span class="small">Version de l\'appli : ' + APP_VERSION + '</span><button id="sUpd">Rechercher une mise à jour</button></div>' +
     '<hr><p class="small"><b>Rappel :</b> la loi du 3 janvier 1991 (art. L362-1 du Code de l\'environnement) autorise les véhicules à moteur sur les routes et chemins ouverts à la circulation publique, et l\'interdit dans les espaces naturels hors de ces voies. Maires et préfets peuvent fermer des chemins par arrêté, et un propriétaire peut fermer une voie privée. Les couleurs de l\'appli sont une estimation : le panneau sur place fait foi.</p>' +
     '<p class="small">Chemins : © contributeurs OpenStreetMap (ODbL). Fonds : © IGN, OpenTopoMap, OSM.</p>');
   $('#sV').onchange = e => { S.voice = e.target.checked; saveS(); };
+  $('#sUpd').onclick = () => checkAppUpdate(true);
   document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { S.theme = b.dataset.th; saveS(); applyTheme(); document.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('sel', x === b)); });
   $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };
@@ -1215,7 +1218,23 @@ syncAvatar();
 // ---------- Démarrage ----------
 window.addEventListener('online', () => { toast('Connexion retrouvée'); syncReports(); refreshView(); });
 window.addEventListener('offline', () => toast('Hors ligne : seules les zones téléchargées sont disponibles', 3500));
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Mises à jour de l'appli : vérifiées à chaque ouverture et au retour dans l'appli, puis rechargement automatique
+async function checkAppUpdate(manual) {
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const v = (await r.json()).v;
+    if (v && v !== APP_VERSION) {
+      let tried = ''; try { tried = sessionStorage.getItem('rcd-upd') || ''; sessionStorage.setItem('rcd-upd', v); } catch (e) {}
+      if (tried === v) { if (manual) toast('Nouvelle version prête : ferme complètement l\'appli puis rouvre-la', 5000); return; } // évite une boucle
+      toast('Nouvelle version de l\'appli, rechargement…', 0);
+      try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) {}
+      setTimeout(() => location.reload(), 600);
+    } else if (manual) toast('L\'appli est à jour (version ' + APP_VERSION + ')');
+  } catch (e) { if (manual) toast('Impossible de vérifier sans réseau'); }
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+if (navigator.onLine) checkAppUpdate();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && !NAV.on) checkAppUpdate(); });
 loadReports().then(() => syncReports());
 checkDepUpdates();
 if (!S.profile) setTimeout(() => profilePanel(true), 1500); // une seule fois : le profil reste ensuite sur le téléphone
