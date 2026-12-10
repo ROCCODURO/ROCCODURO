@@ -617,15 +617,16 @@ function routePanel() {
       '<div class="row" style="margin-top:8px"><button id="rSave">' + (R.savedId ? 'Enregistré ✓' : 'Enregistrer') + '</button><button id="rGpx">GPX</button><button id="rOff">Hors ligne</button></div>';
   } else if (R.res && R.res.error) res = '<p class="err">' + esc(R.res.error) + '</p>';
   openSheet('<h2>Itinéraire' + X + '</h2><button class="ghost" id="rSaved" style="width:100%;margin-bottom:10px">Mes itinéraires</button>' + rows +
-    '<details class="opts"' + (R.optsOpen ? ' open' : '') + '><summary>Options : étapes, priorité aux chemins…</summary>' +
-    '<button class="ghost" id="rAdd" style="width:100%;margin:4px 0 6px">+ Ajouter une étape</button>' +
     '<label for="rPref">Priorité aux chemins : <b id="rPrefL"></b></label><input type="range" id="rPref" min="1" max="5" step="1" value="' + S.pref + '">' +
+    '<details class="opts"' + (R.optsOpen ? ' open' : '') + '><summary>Options : étapes, nationales…</summary>' +
+    '<button class="ghost" id="rAdd" style="width:100%;margin:4px 0 6px">+ Ajouter une étape</button>' +
     '<div class="toggle"><span>Passer aussi par les chemins incertains (orange)</span><input type="checkbox" id="rUnc"' + (S.uncertain ? ' checked' : '') + '></div>' +
     '<div class="toggle"><span>Éviter les nationales</span><input type="checkbox" id="rAvN"' + (S.avoidN ? ' checked' : '') + '></div></details>' +
     '<button class="pri" id="rGo" style="width:100%;min-height:52px">Calculer l\'itinéraire</button>' + res);
   const prefL = ['', 'le plus direct', 'quelques chemins', 'équilibré', 'beaucoup de chemins', 'maximum de chemins'];
   $('#rPrefL').textContent = prefL[S.pref];
   $('#rPref').oninput = e => { S.pref = +e.target.value; $('#rPrefL').textContent = prefL[S.pref]; saveS(); graphCache = null; };
+  $('#rPref').onchange = () => { if (R.res && !R.res.error && R.pts[0] && R.pts[R.pts.length - 1]) computeRoute(); }; // recalcul dès qu'on lâche le curseur
   $('#rUnc').onchange = e => { S.uncertain = e.target.checked; saveS(); graphCache = null; };
   $('#rAvN').onchange = e => { S.avoidN = e.target.checked; saveS(); graphCache = null; };
   document.querySelectorAll('[data-map]').forEach(b => b.onclick = () => { pick = { kind: 'pt', i: +b.dataset.map }; $('#sheet').classList.remove('open'); toast('Touche la carte pour placer le point', 4000); });
