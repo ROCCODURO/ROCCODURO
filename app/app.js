@@ -428,6 +428,9 @@ map.on('moveend', () => {
   S.center = [map.getCenter().lat, map.getCenter().lng]; saveS();
 });
 
+// Lien Street View officiel de Google Maps (ouvre l'appli Google Maps si elle est installée, sinon le navigateur)
+const svUrl = (la, lo) => 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + la.toFixed(6) + ',' + lo.toFixed(6);
+const svBtn = (la, lo) => '<a class="svlink" href="' + svUrl(la, lo) + '" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M9 21v-6H7.5v-4a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v4H15v6"/></svg>Voir en Street View</a>';
 function showWay(w, ll) {
   const a = w._st || Core.applyReports(w, repPrep);
   const lbl = { vert: 'Probablement autorisé', orange: 'Statut incertain', rouge: a.p <= 5 ? 'Interdit' : 'Très probablement interdit' }[a.st];
@@ -437,7 +440,7 @@ function showWay(w, ll) {
     '<div class="bar2"><span style="width:' + a.p + '%;background:' + COL[a.st] + '"></span></div>' +
     (info ? '<p>' + esc(info) + '</p>' : '') + '<ul class="reasons">' + a.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' +
     '<p class="small">Le panneau sur place fait toujours foi (B0, B7b, arrêté municipal, propriété privée).</p>' +
-    '<div class="row"><button class="pri" id="wGo">Aller ici</button><button id="wVia">Passer par ce chemin</button></div><div class="row" style="margin-top:8px"><button id="wRep">Signaler ici</button></div>' +
+    '<div class="row"><button class="pri" id="wGo">Aller ici</button><button id="wVia">Passer par ce chemin</button></div><div class="row" style="margin-top:8px"><button id="wRep">Signaler ici</button>' + svBtn(ll.lat, ll.lng) + '</div>' +
     '<p><a href="https://www.openstreetmap.org/way/' + w.id + '" target="_blank" rel="noopener">Voir ou corriger dans OpenStreetMap</a></p>');
   $('#wGo').onclick = () => { setDest({ lat: ll.lat, lon: ll.lng, label: w.tags.name || 'Point sur la carte' }); };
   $('#wVia').onclick = () => { addVia({ lat: ll.lat, lon: ll.lng, label: w.tags.name || 'Chemin choisi' }); };
@@ -475,7 +478,7 @@ let tempMk;
 function placeMenu(la, lo, label) {
   if (tempMk) map.removeLayer(tempMk);
   tempMk = L.circleMarker([la, lo], { radius: 9, color: '#111', weight: 3, fillColor: '#def503', fillOpacity: 1 }).addTo(map);
-  openSheet('<h2>' + esc(label || 'Ce point') + X + '</h2><div class="row"><button class="pri" id="pGo">Aller ici</button><button id="pFrom">Partir d\'ici</button></div><div class="row" style="margin-top:8px"><button id="pVia">Ajouter comme étape</button><button id="pRep">Signaler ici</button></div>');
+  openSheet('<h2>' + esc(label || 'Ce point') + X + '</h2><div class="row"><button class="pri" id="pGo">Aller ici</button><button id="pFrom">Partir d\'ici</button></div><div class="row" style="margin-top:8px"><button id="pVia">Ajouter comme étape</button><button id="pRep">Signaler ici</button></div><div class="row" style="margin-top:8px">' + svBtn(la, lo) + '</div>');
   const p = { lat: la, lon: lo, label: label || 'Point sur la carte' };
   $('#pGo').onclick = () => setDest(p);
   $('#pFrom').onclick = () => { setPoint(0, p); autoRoute(); };
@@ -691,6 +694,7 @@ function segmentMenu(ll) {
     '<p class="small">Tu préfères passer ailleurs ? L\'itinéraire est recalculé sans ce tronçon.</p>' +
     '<button class="pri" id="sgAvoid" style="width:100%"' + (wid ? '' : ' disabled') + '>Éviter ce tronçon</button>' +
     '<button id="sgVia" style="width:100%;margin-top:8px">Choisir un chemin à la place (toucher la carte)</button>' +
+    '<div class="row" style="margin-top:8px">' + svBtn(ll.lat, ll.lng) + '</div>' +
     (wid ? '' : '<p class="small">Recalcule l\'itinéraire pour pouvoir éviter un tronçon.</p>'));
   $('#sgAvoid').onclick = () => { R.avoid.add(wid); computeRoute(); };
   $('#sgVia').onclick = () => { R.avoid.add(wid); pick = { kind: 'via' }; $('#sheet').classList.remove('open'); toast('Touche le chemin par lequel tu veux passer', 4000); };
