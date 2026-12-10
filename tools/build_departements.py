@@ -189,6 +189,9 @@ def main():
             la, lo = coords[len(coords) // 2]
             if len(tree.query(Point(lo, la), predicate='intersects')):
                 tags['_u'] = 1; n_u += 1
+        for nid, (la, lo, tags) in barriers.items():  # barrières dans les villes : masquées aussi
+            if len(tree.query(Point(lo, la), predicate='intersects')):
+                tags['_u'] = 1
         print(f'Voies en ville : {n_u} sur {len(ways)} ({len(polys)} zones urbaines)', flush=True)
 
     # index des voies par case

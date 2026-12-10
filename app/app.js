@@ -320,6 +320,7 @@ function drawWay(w) {
   pl.addTo(chemins);
   drawn.set(w.id, pl);
 }
+function redrawBarriers() { barrierLayer.clearLayers(); drawnB.clear(); drawCells(visibleKeys()); }
 function restyle() {
   for (const [id, pl] of drawn) {
     const w = ways.get(id); if (!w) continue;
@@ -360,6 +361,7 @@ function visibleKeys() { const b = map.getBounds(); return keysFor(b.getSouth(),
 const drawnB = new Set();
 function drawBarrier(id) {
   if (drawnB.has(id)) return; const b = barriers.get(id); if (!b) return;
+  if (!S.showUrban && b.tags._u) return;
   const eff = Core.barrierEffect(b.tags); if (!eff.block && !eff.penalty) return;
   drawnB.add(id);
   L.circleMarker([b.lat, b.lon], { renderer: canvas, radius: 5, color: '#111', weight: 2, fillColor: eff.block ? '#d6332a' : '#def503', fillOpacity: 1 })
@@ -1025,7 +1027,7 @@ function settingsPanel() {
     '<hr><p class="small"><b>Rappel :</b> la loi du 3 janvier 1991 (art. L362-1 du Code de l\'environnement) autorise les véhicules à moteur sur les routes et chemins ouverts à la circulation publique, et l\'interdit dans les espaces naturels hors de ces voies. Maires et préfets peuvent fermer des chemins par arrêté, et un propriétaire peut fermer une voie privée. Les couleurs de l\'appli sont une estimation : le panneau sur place fait foi.</p>' +
     '<p class="small">Chemins : © contributeurs OpenStreetMap (ODbL). Fonds : © IGN, OpenTopoMap, OSM.</p>');
   $('#sV').onchange = e => { S.voice = e.target.checked; saveS(); };
-  $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); };
+  $('#sU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#sP').onchange = e => { S.pseudo = e.target.value.trim(); saveS(); };
   $('#sSync').onclick = () => { S.sbUrl = $('#sU').value.trim(); S.sbKey = $('#sK').value.trim(); saveS(); if (sbOn()) syncReports(true); else toast('Partage désactivé'); };
   $('#sExp').onclick = () => {
@@ -1066,7 +1068,7 @@ $('#bLayers').onclick = () => {
   document.querySelectorAll('[data-o]').forEach(c => c.onchange = () => setOver(c.dataset.o, c.checked));
   document.querySelectorAll('[data-h]').forEach(c => c.onchange = () => { S.hyb = Object.assign({}, S.hyb, { [c.dataset.h]: c.checked }); saveS(); drawHybrid(); });
   $('#tgF').onchange = e => { S.poiFuel = e.target.checked; saveS(); syncFuelBtn(); drawPois(visibleKeys()); };
-  $('#tgU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); };
+  $('#tgU').onchange = e => { S.showUrban = e.target.checked; saveS(); restyle(); redrawBarriers(); };
   $('#tgG').onchange = e => { S.poiPolice = e.target.checked; saveS(); drawPois(visibleKeys()); };
 };
 $('#bLegend').onclick = () => { const on = $('#legend').style.display === 'none'; $('#legend').style.display = on ? '' : 'none'; $('#bLegend').classList.toggle('on', on); S.legend = on; saveS(); };
