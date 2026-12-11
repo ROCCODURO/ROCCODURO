@@ -494,7 +494,8 @@ $('#q').addEventListener('input', () => {
   if (v.length < 3) { $('#results').style.display = 'none'; return; }
   qT = setTimeout(() => geocode(v), 350);
 });
-async function geocode(v) {
+// Recherche d'adresse ou de lieu (IGN, puis Base Adresse Nationale) + mes endroits enregistrés
+async function geoSearch(v) {
   const c = map.getCenter();
   const qs = '?q=' + encodeURIComponent(v) + '&limit=6&lat=' + c.lat.toFixed(4) + '&lon=' + c.lng.toFixed(4);
   let feats = [];
@@ -503,7 +504,10 @@ async function geocode(v) {
   }
   const nv = v.toLowerCase();
   const mine = places.filter(pl => (pl.name + ' ' + (PTYPES[pl.type] || {}).l).toLowerCase().includes(nv)).slice(0, 4);
-  feats = mine.map(pl => ({ properties: { label: '★ ' + pl.name, context: (PTYPES[pl.type] || PTYPES.autre).l + ' · mes endroits' }, geometry: { coordinates: [pl.lon, pl.lat] }, place: pl })).concat(feats);
+  return mine.map(pl => ({ properties: { label: '★ ' + pl.name, context: (PTYPES[pl.type] || PTYPES.autre).l + ' · mes endroits' }, geometry: { coordinates: [pl.lon, pl.lat] }, place: pl })).concat(feats);
+}
+async function geocode(v) {
+  const feats = await geoSearch(v);
   const box = $('#results');
   box.innerHTML = feats.length ? feats.map((f, i) => '<button data-i="' + i + '">' + esc(f.properties.label) + '<br><span class="small">' + esc(f.properties.context || '') + '</span></button>').join('') : '<div style="padding:12px" class="small">' + (navigator.onLine ? 'Aucun résultat' : 'Recherche indisponible hors ligne') + '</div>';
   box.style.display = 'block';
@@ -681,10 +685,11 @@ function startWatch() {
   watchId = navigator.geolocation.watchPosition(onPos, e => { if (e.code === 1) toast('Autorise la localisation pour ce site dans les réglages du navigateur', 5000); else if (!me) toast('Recherche du signal GPS…', 3000); }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
 }
 function getPos() {
-  if (me && Date.now() - me.t < 20000) return Promise.resolve(me);
+  if (me && Date.now() - me.t < 120000) return Promise.resolve(me); // téléphone immobile : le GPS ne renvoie pas toujours de nouvelle position
   startWatch();
   return new Promise((res, rej) => {
     const t0 = Date.now();
+    try { navigator.geolocation.getCurrentPosition(p => { if (!me || me.t < t0) { me = Object.assign({}, me || {}, { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }); } }, () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }); } catch (e) {}
     const iv = setInterval(() => { if (me && me.t >= t0 - 20000) { clearInterval(iv); res(me); } else if (Date.now() - t0 > 20000) { clearInterval(iv); rej(new Error('Position GPS introuvable')); } }, 300);
   });
 }
@@ -736,8 +741,8 @@ function routePanel() {
   const rows = R.pts.map((p, i) => {
     const b = i === 0 ? 'A' : i === n - 1 ? 'B' : String(i);
     const lab = p ? (p.gps ? 'Ma position (GPS)' : p.label) : (i === n - 1 ? 'Choisir l\'arrivée' : 'Choisir');
-    return '<div class="pt"><b>' + b + '</b><div class="v' + (pick && pick.i === i ? ' pick' : '') + '">' + esc(lab) + '</div><button data-map="' + i + '" aria-label="Choisir sur la carte">Carte</button>' +
-      (i === 0 ? '<button data-gps="0" aria-label="Ma position">GPS</button>' : (i < n - 1 ? '<button data-del="' + i + '" aria-label="Retirer l\'étape">✕</button>' : '<button data-swap aria-label="Inverser">⇅</button>')) + '</div>';
+    return '<div class="pt"><b>' + b + '</b><input type="search" enterkeyhint="search" autocomplete="off" class="v' + (pick && pick.i === i ? ' pick' : '') + '" data-addr="' + i + '"' + (p ? ' value="' + esc(lab) + '"' : '') + ' placeholder="' + (p ? '' : 'Adresse, ville ou lieu…') + '"><button data-map="' + i + '" aria-label="Choisir sur la carte">Carte</button>' +
+      (i === 0 ? '<button data-gps="0" aria-label="Ma position">GPS</button>' : (i < n - 1 ? '<button data-del="' + i + '" aria-label="Retirer l\'étape">✕</button>' : '<button data-swap aria-label="Inverser">⇅</button>')) + '<div class="ptres" id="ptres' + i + '"></div></div>';
   }).join('');
   let res = '';
   if (R.res && !R.res.error) {
@@ -765,6 +770,28 @@ function routePanel() {
   $('#rUnc').onchange = e => { S.uncertain = e.target.checked; saveS(); graphCache = null; };
   $('#rAvN').onchange = e => { S.avoidN = e.target.checked; saveS(); graphCache = null; };
   document.querySelectorAll('[data-map]').forEach(b => b.onclick = () => { pick = { kind: 'pt', i: +b.dataset.map }; $('#sheet').classList.remove('open'); toast('Touche la carte pour placer le point', 4000); });
+  document.querySelectorAll('[data-addr]').forEach(inp => {
+    const i = +inp.dataset.addr, box = $('#ptres' + i), old = inp.value; let t;
+    inp.onfocus = () => { inp.select(); };
+    inp.onblur = () => setTimeout(() => { box.style.display = 'none'; if (!inp.dataset.done) inp.value = old; }, 250);
+    inp.oninput = () => {
+      clearTimeout(t); const v = inp.value.trim();
+      if (v.length < 3) { box.style.display = 'none'; return; }
+      t = setTimeout(async () => {
+        const feats = await geoSearch(v);
+        if (inp.value.trim() !== v) return;
+        box.innerHTML = feats.length ? feats.map((f, j) => '<button data-j="' + j + '">' + esc(f.properties.label) + '<br><span class="small">' + esc(f.properties.context || '') + '</span></button>').join('')
+          : '<div class="small" style="padding:10px">' + (navigator.onLine ? 'Aucun résultat' : 'Recherche d\'adresse indisponible hors ligne') + '</div>';
+        box.style.display = 'block';
+        box.querySelectorAll('button').forEach(bt => bt.onmousedown = bt.ontouchstart = ev => {
+          ev.preventDefault();
+          const f = feats[+bt.dataset.j], [lo, la] = f.geometry.coordinates;
+          inp.dataset.done = '1'; inp.blur();
+          R.avoid.clear(); setPoint(i, { lat: la, lon: lo, label: f.place ? f.place.name : f.properties.label }); autoRoute();
+        });
+      }, 350);
+    };
+  });
   document.querySelectorAll('[data-gps]').forEach(b => b.onclick = () => { setPoint(0, { gps: true, label: 'Ma position' }); autoRoute(); });
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { R.pts.splice(+b.dataset.del, 1); drawPoints(); autoRoute(); });
   const sw = $('[data-swap]'); if (sw) sw.onclick = () => { R.pts.reverse(); if (!R.pts[R.pts.length - 1] || R.pts[R.pts.length - 1].gps) { /* GPS ne peut être qu'au départ */ R.pts[R.pts.length - 1] = null; } drawPoints(); autoRoute(); };
@@ -1260,11 +1287,35 @@ async function depsPanel(msg) {
   $('#dCustom').onclick = offlinePanel;
   $('#dTiles').onclick = () => { const bb = map.getBounds(); cacheTiles(tilesInBounds(bb, map.getZoom(), Math.min(17, map.getZoom() + 3))); };
 }
+// Premier lancement : télécharge tout seul le département où l'on se trouve (et ses voisins si on est près d'une limite).
+// Ensuite, seuls les départements dont les données ont changé sont retéléchargés (checkDepUpdates).
+let autoDepsBusy = false;
+async function autoFirstDeps(idx) {
+  if (autoDepsBusy || Object.keys(depsInstalled()).length || !navigator.onLine) return;
+  autoDepsBusy = true;
+  try {
+    idx = idx || await depIndex(true); if (!idx || !idx.deps.length) return;
+    let la, lo;
+    try { const m = await Promise.race([getPos(), sleep(10000).then(() => null)]); if (m) { la = m.lat; lo = m.lon; } } catch (e) {}
+    if (la == null) { const c = map.getCenter(); la = c.lat; lo = c.lng; }
+    const near = new Set(keysFor(la - 0.06, lo - 0.09, la + 0.06, lo + 0.09)), here = cellKey(la, lo);
+    let pickd = idx.deps.filter(d => d.cells.some(k => near.has(k)));
+    pickd.sort((x, y) => (y.cells.includes(here) ? 1 : 0) - (x.cells.includes(here) ? 1 : 0));
+    pickd = pickd.slice(0, 3);
+    if (!pickd.length) { depsPanel('Ta position est en dehors des départements disponibles : choisis-en un, ou utilise « Autre zone ».'); return; }
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+    for (const d of pickd) {
+      try { await installDep(d.code, (n, t) => toast('Téléchargement des chemins : ' + d.nom + ' ' + Math.round(n / t * 100) + ' %', 0)); }
+      catch (e) { toast('Téléchargement interrompu (' + d.nom + '), nouvel essai au prochain lancement', 4000); return; }
+    }
+    hideToast(); toast('Chemins prêts, même sans réseau : ' + pickd.map(d => d.nom).join(', '), 3500); resetDrawing(); refreshView();
+  } finally { autoDepsBusy = false; }
+}
 async function checkDepUpdates() {
   if (!navigator.onLine) return;
   const idx = await depIndex(true); if (!idx) return;
   const inst = depsInstalled();
-  if (!Object.keys(inst).length) { setTimeout(() => { if (!$('#sheet').classList.contains('open') && S.profile) depsPanel('Bienvenue ! Commence par télécharger ton ou tes départements.'); }, 1600); return; }
+  if (!Object.keys(inst).length) { if (S.profile) autoFirstDeps(idx); return; } // sinon : lancé après la création du profil
   const upd = idx.deps.filter(d => inst[d.code] && inst[d.code].fp !== depFp(d));
   // mise à jour automatique des départements déjà installés (nouvelles données de la semaine ou nouveautés de l'appli)
   for (const d of upd) {
@@ -1498,7 +1549,7 @@ function profilePanel(first) {
     document.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { keep(); p.cc = b.dataset.cc; render(); });
     $('#pfM').onchange = e => { keep(); p.marque = e.target.value; p.modele = ''; p._autre = false; render(); };
     const mo = $('#pfMo'); if (mo) mo.onchange = e => { keep(); if (e.target.value === '__autre') { p._autre = true; p.modele = ''; } else { p._autre = false; p.modele = e.target.value; } render(); };
-    const done = () => { if (first) { const inst = depsInstalled(); if (!Object.keys(inst).length) depsPanel('Maintenant, télécharge les chemins de ton ou tes départements.'); else closeSheet(); } else { closeSheet(); toast('Profil enregistré'); } };
+    const done = () => { closeSheet(); if (first) { if (!Object.keys(depsInstalled()).length) autoFirstDeps(); } else toast('Profil enregistré'); };
     $('#pfOk').onclick = () => {
       keep();
       if (!p.pseudo) { toast('Choisis un pseudo'); return; }
