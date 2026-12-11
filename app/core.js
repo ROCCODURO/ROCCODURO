@@ -54,10 +54,11 @@
 
     // Tags explicites : le plus précis l'emporte (motorcycle > motor_vehicle > vehicle > access)
     const keys = ['motorcycle', 'motor_vehicle', 'vehicle', 'access'];
+    let open = false;
     for (const k of keys) {
       const v = tags[k];
       if (!v) continue;
-      if (YES.has(v)) { p = Math.max(p, 95); reasons.unshift('Indiqué ' + k + '=' + v + ' (autorisé)'); }
+      if (YES.has(v)) { open = true; p = Math.max(p, 95); reasons.unshift('Indiqué ' + k + '=' + v + ' (autorisé)'); }
       else if (NO.has(v)) { p = 3; reasons.unshift('Indiqué ' + k + '=' + v + ' (interdit aux motos de loisir)'); }
       else if (PARTIAL.has(v)) { p = Math.min(p, kind === 'road' ? 50 : 40); reasons.unshift('Indiqué ' + k + '=' + v + ' (riverains ou ayants droit seulement)'); }
       else if (v === 'discouraged') { p = Math.min(p, 35); reasons.unshift('Circulation déconseillée'); }
@@ -69,6 +70,13 @@
     }
     for (const k of ['motor_vehicle:conditional', 'motorcycle:conditional', 'access:conditional', 'vehicle:conditional']) {
       if (tags[k]) { p = Math.min(p, 45); reasons.unshift('Restriction temporaire : ' + tags[k]); break; }
+    }
+    // Forêt publique (contours ONF) : les routes forestières sont des voies privées du domaine,
+    // généralement fermées aux véhicules à moteur en forêt domaniale. Les routes classées restent ouvertes.
+    if (tags._f && !open && (kind !== 'road' || hw === 'service' || (hw === 'unclassified' && !tags.ref))) {
+      const fn = tags._fn ? tags._fn.charAt(0).toLowerCase() + tags._fn.slice(1) : 'forêt publique';
+      if (tags._f === 'D') { p = Math.min(p, 15); reasons.unshift('En ' + fn + ' : routes forestières généralement fermées aux véhicules à moteur, sauf panneau contraire'); }
+      else { p = Math.min(p, 45); reasons.unshift('En ' + fn + ' (forêt publique) : circulation souvent réglementée, panneau à vérifier'); }
     }
     if (tags.smoothness === 'impassable') { reasons.push('Signalé impraticable dans OSM'); }
     return { p: Math.max(0, Math.min(100, p)), kind, reasons };

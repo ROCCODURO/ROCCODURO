@@ -125,6 +125,75 @@ def encode_coords(coords):
     return out
 
 
+ONF_WFS = ('https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature'
+           '&TYPENAMES=ONF.FORETS_PUBLIQUES:ONF_FORETS_PUBLIQUES&OUTPUTFORMAT=application/json&SRSNAME=EPSG:4326'
+           '&SORTBY=iidtn_frt&COUNT=500&STARTINDEX={start}&BBOX={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326')
+
+
+def tag_forests(ways, bounds, cache):
+    """Marque les voies situées en forêt publique : tags['_f'] = 'D' (domaniale) ou 'P' (autre forêt publique),
+    tags['_fn'] = nom de la forêt. Source : ONF, via la Géoplateforme IGN. En cas de panne, on continue sans."""
+    s, w, n, e = bounds
+    path = os.path.join(cache, f'forets-{s:.2f}-{w:.2f}-{n:.2f}-{e:.2f}-{date.today().isocalendar()[1]}.json')
+    try:
+        if os.path.exists(path):
+            feats = json.load(open(path, encoding='utf-8'))
+        else:
+            feats, start = [], 0
+            while True:
+                url = ONF_WFS.format(start=start, s=s, w=w, n=n, e=e)
+                for attempt in range(4):
+                    try:
+                        with urllib.request.urlopen(url, timeout=180) as r:
+                            page = json.load(r)
+                        break
+                    except Exception as ex:
+                        if attempt == 3:
+                            raise
+                        print('  forêts : nouvel essai', ex, flush=True); time.sleep(10 * (attempt + 1))
+                got = page.get('features') or []
+                feats += got
+                if len(got) < 500:
+                    break
+                start += 500
+            json.dump(feats, open(path, 'w', encoding='utf-8'))
+        print(f'Forêts publiques : {len(feats)} (ONF)', flush=True)
+        geoms, info = [], []
+        for f in feats:
+            try:
+                g = shape(f['geometry'])
+                if not g.is_valid:
+                    g = g.buffer(0)
+                if g.is_empty:
+                    continue
+                pr = f.get('properties') or {}
+                geoms.append(g)
+                info.append(('D' if pr.get('cdom_frt') == 'OUI' else 'P', pr.get('llib_frt') or 'Forêt publique'))
+            except Exception:
+                pass
+        if not geoms:
+            return 0
+        tree = STRtree(geoms)
+        cnt = 0
+        for wid, (tags, refs, coords) in ways.items():
+            # au moins la moitié des points de la voie dans la forêt (évite les chemins de lisière)
+            pts = coords if len(coords) <= 12 else coords[::max(1, len(coords) // 12)]
+            hits = {}
+            for la, lo in pts:
+                for i in tree.query(Point(lo, la), predicate='intersects'):
+                    hits[int(i)] = hits.get(int(i), 0) + 1
+            if not hits:
+                continue
+            i, c = max(hits.items(), key=lambda kv: kv[1])
+            if c * 2 >= len(pts):
+                tags['_f'], tags['_fn'] = info[i]
+                cnt += 1
+        return cnt
+    except Exception as ex:
+        print('Forêts publiques indisponibles :', ex, flush=True)
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--deps', required=True, help='codes séparés par des virgules, ex. 78,28,91')
@@ -193,6 +262,11 @@ def main():
             if len(tree.query(Point(lo, la), predicate='intersects')):
                 tags['_u'] = 1
         print(f'Voies en ville : {n_u} sur {len(ways)} ({len(polys)} zones urbaines)', flush=True)
+
+    # forêts publiques (ONF) : domaniales (État) et autres (communales, départementales…)
+    n_f = tag_forests(ways, bounds, a.cache)
+    if n_f is not None:
+        print(f'Voies en forêt publique : {n_f}', flush=True)
 
     # index des voies par case
     by_cell = {}

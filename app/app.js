@@ -1126,6 +1126,12 @@ async function navUpdate() {
   else if (dn < 45 && !NAV.said[key + 'n']) { NAV.said[key + 'n'] = 1; say(next.text); }
   else if (dn < 250 && dn > 120 && !NAV.said[key + 'f']) { NAV.said[key + 'f'] = 1; say('Dans ' + Math.round(dn / 50) * 50 + ' mètres, ' + next.text.charAt(0).toLowerCase() + next.text.slice(1)); }
   const ch = (r.seg || '')[Math.min((r.seg || '').length - 1, NAV.idx + 1)];
+  { // entrée en forêt publique : prévenir une fois par forêt
+    const wid = r.ways && (r.ways[NAV.idx + 1] || r.ways[NAV.idx]); const w = wid && ways.get(wid);
+    const f = w && w.tags._f ? w.tags._fn || 'forêt publique' : null;
+    if (f && NAV.forest !== f) say(w.tags._f === 'D' ? 'Attention, forêt domaniale' : 'Attention, forêt publique : vérifie les panneaux');
+    NAV.forest = f;
+  }
   const wn = $('#navWarn');
   wn.style.display = ch === 'o' || ch === 'r' ? 'block' : 'none';
   const chip = $('#navType'); if (chip) { chip.textContent = { R: 'Route', v: 'Chemin autorisé probable', o: 'Chemin incertain', r: 'Voie probablement interdite' }[ch] || 'Route'; chip.style.background = (ch || 'R') === 'R' ? '#0060de' : SEGCOL[ch]; chip.style.color = '#fff'; }
