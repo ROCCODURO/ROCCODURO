@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css" crossorigin="">
 <style>
 /* VOICE: outil de terrain aux couleurs du logo ROCCODURO, punchy, lisible au soleil avec des gants.
    IDEA: un maillot de cross : bleu roi, jaune fluo, blanc, liserés noirs, titres en italique gras.
@@ -46,7 +46,7 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
 #map{position:absolute;inset:0;background:#d9d6cf}
 /* routes IGN en gris clair sur la vue satellite : le rouge et l'orange restent réservés au statut des chemins */
 .hyb-routes{filter:grayscale(1) brightness(1.35) contrast(.9);opacity:.85}
-.leaflet-control-attribution{font-size:10px}
+.maplibregl-ctrl-attrib{font-size:10px}
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;0,800;1,800;1,900&display=swap">
@@ -197,10 +197,9 @@ body.navon #fabs{display:none}
 #navZoom button{width:52px;min-height:52px;padding:0;font-size:28px;font-weight:800;background:var(--bg);box-shadow:0 2px 10px #0008;display:grid;place-items:center}
 #navZoom #nzRe{display:none;background:var(--blue);color:#fff}
 /* Vue 3D de guidage : grande carte inclinée et tournée, la position est en bas de l'écran */
-body.nav3d{background:#0b1630}
-body.nav3d #map{inset:auto;width:var(--D);height:var(--D);left:calc(50% - var(--D) / 2);top:calc(66% - var(--D) / 2);transform:perspective(900px) rotateX(34deg) rotateZ(var(--rot,0deg));transition:transform .9s linear}
-body.nav3d .leaflet-control-container{display:none}
-body.nav3d #nav::before{content:'';position:absolute;left:0;right:0;top:0;height:30%;background:linear-gradient(#0b1630,#0b163000);pointer-events:none}
+body.nav3d{background:#7fb8ec}
+body.nav3d .maplibregl-ctrl-bottom-left,body.nav3d .maplibregl-ctrl-bottom-right{display:none}
+
 </style>
 <div id="nav" aria-live="assertive">
   <div id="navTop"><div id="navArrow"></div><div><div id="navDist">–</div><div id="navText">Recherche du signal GPS…</div></div></div>
@@ -213,7 +212,8 @@ body.nav3d #nav::before{content:'';position:absolute;left:0;right:0;top:0;height
   </div></div>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js" crossorigin=""></script>
+<script src="lmap.js?v=__VERSION__"></script>
 <script src="core.js?v=__VERSION__"></script>
 <script src="app.js?v=__VERSION__"></script>
 </body>

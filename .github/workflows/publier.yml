@@ -35,7 +35,7 @@ jobs:
         run: |
           mkdir -p site && cp -r app/. site/
           V=$(echo "$GITHUB_SHA" | cut -c1-7)
-          sed -i "s/__VERSION__/$V/g" site/*.js site/*.html site/v2/*.js site/v2/*.html site/version.json
+          sed -i "s/__VERSION__/$V/g" site/*.js site/*.html site/v1/*.js site/v1/*.html site/version.json
           echo "Version $V"
       - name: Semaine
         id: w

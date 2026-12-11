@@ -1,6 +1,6 @@
 /* ROCCODURO – service worker : appli disponible hors ligne + fonds de carte en cache */
 const SHELL = 'rcd-shell-__VERSION__', TILES = 'rcd-tiles', LIBS = 'rcd-libs-v1';
-const FILES = ['./', './index.html', './app.js', './core.js', './manifest.webmanifest', './logo.jpg', './favicon.png', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-maskable.png'];
+const FILES = ['./', './index.html', './app.js', './lmap.js', './core.js', './manifest.webmanifest', './logo.jpg', './favicon.png', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-maskable.png'];
 // version : __VERSION__ (change à chaque publication, ce qui met à jour le service worker)
 const LIB_URLS = ['https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'];
 const TILE_HOSTS = /(data\.geopf\.fr\/(wmts|wms-r)|tile\.opentopomap\.org|tile\.openstreetmap\.org|elevation-tiles-prod)/;
