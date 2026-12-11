@@ -1,0 +1,12 @@
+name: Sonde données (temporaire)
+on: workflow_dispatch
+jobs:
+  s:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities" -o cap.xml; ls -la cap.xml
+          grep -o "<Name>[^<]*</Name>" cap.xml | grep -i "foret\|onf" | head -30
+          for T in $(grep -o "<Name>[^<]*</Name>" cap.xml | grep -i "foret" | sed 's/<[^>]*>//g' | head -5); do
+            echo "=== $T"; curl -s "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=$T&COUNT=2&OUTPUTFORMAT=application/json&BBOX=48.55,1.75,48.70,1.95,urn:ogc:def:crs:EPSG::4326" | head -c 1500; echo
+          done
