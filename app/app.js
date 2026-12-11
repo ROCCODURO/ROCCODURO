@@ -985,8 +985,8 @@ async function startNav() {
   if (me) navUpdate();
 }
 document.addEventListener('visibilitychange', async () => { if (NAV.on && document.visibilityState === 'visible' && navigator.wakeLock) { try { NAV.wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
-function stopNav() {
-  NAV.on = false; showRecenter(false); setView3d(false); restyle(); drawRoute(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
+function stopNav() { // l'itinéraire terminé disparaît de la carte (il reste dans « Mes itinéraires »)
+  NAV.on = false; showRecenter(false); setView3d(false); R.res = null; R.pts = [{ gps: true, label: 'Ma position' }, null]; R.avoid.clear(); restyle(); drawRoute(); drawPoints(); document.body.classList.remove('navon'); $('#nav').classList.remove('on'); $('#bar').style.display = ''; $('#top').style.display = ''; $('#legend').style.display = '';
   try { NAV.wake && NAV.wake.release(); } catch (e) {} NAV.wake = null;
   keepAwake(false); stopBgGps();
   if (window.speechSynthesis) speechSynthesis.cancel();
