@@ -5,8 +5,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          curl -s "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities" -o cap.xml; ls -la cap.xml
-          grep -o "<Name>[^<]*</Name>" cap.xml | grep -i "foret\|onf" | head -30
-          for T in $(grep -o "<Name>[^<]*</Name>" cap.xml | grep -i "foret" | sed 's/<[^>]*>//g' | head -5); do
-            echo "=== $T"; curl -s "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=$T&COUNT=2&OUTPUTFORMAT=application/json&BBOX=48.55,1.75,48.70,1.95,urn:ogc:def:crs:EPSG::4326" | head -c 1500; echo
+          for T in BDTOPO_V3:foret_publique ONF.FORETS_PUBLIQUES:ONF_FORETS_PUBLIQUES; do
+            echo "=== $T"
+            curl -s "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=$T&COUNT=200&OUTPUTFORMAT=application/json&SRSNAME=EPSG:4326&BBOX=48.45,1.60,48.80,2.10,urn:ogc:def:crs:EPSG::4326" -o f.json
+            ls -la f.json
+            python3 -c "
+          import json,collections
+          d=json.load(open('f.json'))
+          print('n',len(d['features']), d.get('numberMatched'))
+          for f in d['features'][:12]: print(json.dumps(f['properties'],ensure_ascii=False)[:400])
+          c=collections.Counter()
+          for f in d['features']:
+              for k,v in f['properties'].items():
+                  if isinstance(v,str) and len(v)<40: c[(k,v)]+=1
+          print([x for x in c.most_common(40)])
+          "
           done
+          curl -s "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:foret_publique&OUTPUTFORMAT=application/json&RESULTTYPE=hits&CQL_FILTER=INTERSECTS(geometrie,POINT(48.6 1.8))" | head -c 300
