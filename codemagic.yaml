@@ -1,0 +1,42 @@
+# ROCCODURO – fabrication de l'appli iPhone sur les Mac de Codemagic, puis envoi sur TestFlight.
+# Variables (groupe « apple », dans Codemagic > appli > Environment variables, toutes en « Secret ») :
+#   APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_IDENTIFIER,
+#   APP_STORE_CONNECT_PRIVATE_KEY (contenu du fichier .p8), CERTIFICATE_PRIVATE_KEY (clé RSA créée sur le Mac)
+workflows:
+  ios-testflight:
+    name: iPhone - TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - apple
+      node: 24
+      xcode: latest
+      vars:
+        BUNDLE_ID: io.github.roccoduro.app
+    scripts:
+      - name: Dépendances Capacitor
+        script: |
+          cd mobile
+          npm ci
+          npx cap sync ios
+      - name: Certificat et profil Apple (créés automatiquement la première fois)
+        script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Fabrication de l'appli
+        script: |
+          xcode-project build-ipa \
+            --project mobile/ios/App/App.xcodeproj \
+            --scheme App \
+            --archive-xcargs "CURRENT_PROJECT_VERSION=$((BUILD_NUMBER + 10))"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID

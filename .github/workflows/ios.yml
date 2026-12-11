@@ -3,11 +3,9 @@ name: Appli iPhone (TestFlight)
 
 # Fabrique l'appli iPhone sur un Mac de GitHub, la signe avec le compte développeur Apple
 # et l'envoie sur TestFlight. Lancement : onglet Actions > « Appli iPhone (TestFlight) » > Run workflow.
+# Remplacé par Codemagic (codemagic.yaml) : GitHub n'attribue jamais de Mac à ce projet.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['mobile/ios/**', 'mobile/capacitor.config.json', '.github/workflows/ios.yml']
 
 concurrency:
   group: ios
